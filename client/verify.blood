@@ -58,6 +58,7 @@ fn verify_ui() needs { Native } {
     assert result().contains("getChatHistory")
     let response = r#"{"@type":"messages","@extra":"page1","messages":[{"chat_id":-1001234567890,"id":74000000000001,"content":{"@type":"messageText","text":{"text":"Hello from the offline test"}}}]}"#
     received(mut s, response)
+    assert s.loading && result().contains("74000000000001")
     received(mut s, response)
     assert s.posts.len() == 1 && !s.more
     s.more = true
@@ -93,6 +94,7 @@ fn verify_ui() needs { Native } {
     received(mut s, r#"{"@type":"updateDeleteMessages","chat_id":-1001234567890,"message_ids":[70000000000000]}"#)
     assert s.posts.len() == 2
     verify_features(mut s)
+    verify_updates()
     received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateClosed"}}"#)
     assert s.chats.is_empty() && s.posts.is_empty() && s.stage == "saved"
     let _ = sys(21, 0, "")
@@ -111,7 +113,10 @@ fn verify_features(mut s: Model) needs { Native } {
     arrange(mut s)
     assert folder_title(s) == "Work" && s.rows.len() == 1
     assert result().contains("chatListFolder")
-    s.naming = true
+    handle(mut s, 35)
+    handle(mut s, 1000)
+    handle(mut s, 1001)
+    assert s.picks.len() == 2 && draw(mut s) > 4
     set(1, "Project")
     handle(mut s, 37)
     assert result().contains("createChatFolder")
@@ -226,5 +231,83 @@ fn verify_features(mut s: Model) needs { Native } {
     while sys(59, 0, "../.tools/silent.ogg") == 1 && clock() < limit { let _ = sys(33, 25, "") }
     assert sys(60, 0, "") >= 90000
     let _ = sys(51, 0, "")
+}
+
+fn verify_updates() needs { Native } {
+    let s = Model { stage: "Ready" }
+    s.chats.push(Chat { id: -101, kind: "Channel", name: "News", order: 2 })
+    s.chats.push(Chat { id: 22, kind: "Private chat", name: "Helper", user: 22, order: 1 })
+    s.folders.push(Folder { id: 8, name: "Work" })
+    handle(mut s, 50000032)
+    let add = result()
+    assert add.contains("addChatToList") && add.contains("\"chat_id\":22") && add.contains("\"chat_folder_id\":8")
+    select_chat(mut s, 0)
+    assert result().contains("getChatSponsoredMessages")
+    let ad = r#"{"@type":"sponsoredMessages","@extra":"sponsorList1","messages_between":0,"messages":[{"message_id":88,"title":"Studio","button_text":"View channel","can_be_reported":true,"content":{"@type":"messageText","text":{"text":"A sample sponsored post for layout testing."}},"sponsor":{"url":"https://t.me/example","info":"Sample sponsor"}}]}"#
+    received(mut s, ad)
+    received(mut s, r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":-101,"message_auto_delete_time":86400}"#)
+    received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":-101,"id":2,"is_outgoing":true,"content":{"@type":"messageChatSetMessageAutoDeleteTime","message_auto_delete_time":86400}}}"#)
+    assert s.chats[0].ttl == 86400 && s.posts[0].service && !s.posts[0].mine && s.posts[0].body.contains("1 day")
+    s.loading = false
+    s.more = false
+    assert draw(mut s) > 4 && s.sponsor_height > 0 && !s.chats[0].sponsor.ads[0].visible
+    s.sponsor_depth = 20
+    let _ = draw(mut s)
+    sponsor_views(mut s)
+    assert !s.chats[0].sponsor.ads[0].seen
+    handle(mut s, 95)
+    handle(mut s, 95)
+    let _ = draw(mut s)
+    assert sys(31, 0, "../.tools/sponsor.png") == 1
+    sponsor_views(mut s)
+    let view = result()
+    assert view.contains("viewMessages") && view.contains("[88]")
+    sponsor_views(mut s)
+    assert result().is_empty()
+    s.search = true
+    let _ = draw(mut s)
+    assert !s.chats[0].sponsor.ads[0].visible
+    s.search = false
+    handle(mut s, 40000000)
+    assert result().contains("getInternalLinkType")
+    select_chat(mut s, 1)
+    assert result().contains("getChatHistory")
+    received(mut s, ad)
+    assert s.chats[1].sponsor.ads.is_empty()
+    received(mut s, r#"{"@type":"updateUser","user":{"id":22,"type":{"@type":"userTypeBot"}}}"#)
+    assert result().contains("getChatSponsoredMessages")
+    received(mut s, ad.replace("sponsorList1", "sponsorList2"))
+    let _ = draw(mut s)
+    assert s.sponsor_height == 0 && s.chats[1].sponsor.ads[0].visible
+    s.sponsor_report = 88
+    report_sponsor(s, "")
+    assert result().contains("reportChatSponsoredMessage")
+    received(mut s, r#"{"@type":"reportSponsoredResultOk","@extra":"sponsorReport2-88"}"#)
+    assert s.chats[1].sponsor.ads[0].hidden
+    select_chat(mut s, 0)
+    assert result().contains("getChatHistory") && s.chats[0].sponsor.ads[0].seen
+    s.chats[0].sponsor.ads[0].media.file = 23
+    assert !sponsor_ready(s.chats[0].sponsor.ads[0])
+    sponsor_file(mut s, 23, "../.tools/photo.jpg")
+    assert sponsor_ready(s.chats[0].sponsor.ads[0])
+    set(0, "For later")
+    handle(mut s, 42)
+    assert s.scheduling && draw(mut s) > 4
+    let later = input(1)
+    set(1, "2024-02-31 16:00")
+    handle(mut s, 43)
+    assert !s.pending && s.scheduling
+    set(1, later)
+    handle(mut s, 43)
+    let scheduled = result()
+    assert scheduled.contains("messageSchedulingStateSendAtDate") && scheduled.contains("For later")
+    received(mut s, r#"{"@type":"message","@extra":"send1","chat_id":-101,"id":100,"scheduling_state":{"@type":"messageSchedulingStateSendAtDate"}}"#)
+    assert s.posts.is_empty() && !s.pending && !s.scheduling
+    handle(mut s, 42)
+    assert result().contains("getChatScheduledMessages")
+    received(mut s, r#"{"@type":"messages","@extra":"queue3","messages":[]}"#)
+    assert s.notice.contains("No scheduled messages")
+    received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":-101,"id":100,"scheduling_state":{"@type":"messageSchedulingStateSendAtDate"}}}"#)
+    assert s.posts.is_empty()
 }
 

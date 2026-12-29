@@ -4,7 +4,9 @@ static deque<int> events;
 static HDC dc;
 static HBITMAP surface;
 static HGDIOBJ original;
-static int W,H,hover,enterId;
+static int W,H,hover,enterId,dragRow;
+static POINT dragOrigin;
+static bool dragging;
 static bool used[3],headless,setting;
 static WNDPROC oldEdit;
 static HBRUSH fieldBrush;
@@ -65,14 +67,34 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM a,LPARAM b){
  case WM_KEYDOWN:if(a==VK_ESCAPE)events.push_back(90);return 0;
  case WM_COMMAND:if(HIWORD(a)==EN_CHANGE&&!setting&&LOWORD(a)==102)events.push_back(91);return 0;
  case WM_CTLCOLOREDIT:SetTextColor((HDC)a,rgb(0xf6f5f8));SetBkColor((HDC)a,rgb(0x212129));return (LRESULT)fieldBrush;
- case WM_MOUSEMOVE:{int id=hit(p);if(id>=5000000&&id<10000000)id=0;if(id!=hover){hover=id;events.push_back(1);}SetCursor(LoadCursor(nullptr,id?IDC_HAND:IDC_ARROW));return 0;}
+ case WM_LBUTTONDOWN:{
+  int id=hit(p);
+  if(id>=1000&&id<1000000){dragRow=id;dragOrigin=p;dragging=false;SetCapture(h);}
+  return 0;
+ }
+ case WM_CAPTURECHANGED:dragRow=0;dragging=false;return 0;
+ case WM_MOUSEMOVE:{int id=hit(p);
+  if(dragRow&&(abs(p.x-dragOrigin.x)>GetSystemMetrics(SM_CXDRAG)||abs(p.y-dragOrigin.y)>GetSystemMetrics(SM_CYDRAG)))dragging=true;
+  if(dragging){if(id!=hover){hover=id;events.push_back(1);}SetCursor(LoadCursor(nullptr,id>=500&&id<532?IDC_HAND:IDC_NO));return 0;}
+  if(id>=5000000&&id<10000000)id=0;if(id!=hover){hover=id;events.push_back(1);}SetCursor(LoadCursor(nullptr,id?IDC_HAND:IDC_ARROW));return 0;}
  case WM_RBUTTONUP:
+  if(hit(p)==29){events.push_back(42);return 0;}
   for(auto it=hits.rbegin();it!=hits.rend();++it){
    auto [rect,id]=*it;
    if(id>=5000000&&id<10000000&&PtInRect(&rect,p)){events.push_back(id);break;}
   }
   return 0;
- case WM_LBUTTONUP:if(int id=hit(p);id&&(id<5000000||id>=10000000))events.push_back(id);return 0;
+ case WM_LBUTTONUP:{
+  int id=hit(p);
+  if(dragRow){
+   if(dragging){
+    if(id>=500&&id<532)events.push_back(50000000+(dragRow-1000)*32+id-500);
+   }else if(id==dragRow)events.push_back(id);
+   ReleaseCapture();return 0;
+  }
+  if(id&&(id<5000000||id>=10000000)&&(id<1000||id>=1000000))events.push_back(id);
+  return 0;
+ }
  case WM_MOUSEWHEEL:ScreenToClient(h,&p);events.push_back((p.x<308?92:94)+(GET_WHEEL_DELTA_WPARAM(a)<0));return 0;
  case WM_ERASEBKGND:return 1;
  case WM_PAINT:{PAINTSTRUCT ps;auto dest=BeginPaint(h,&ps);if(dc)BitBlt(dest,0,0,W,H,dc,0,0,SRCCOPY);EndPaint(h,&ps);return 0;}
@@ -219,6 +241,70 @@ static i64 windowOp(int op,i64 arg,const string&s){
  case 33:if(headless)Sleep((DWORD)arg);return 1;
  case 28:images.clear();return 1;
  case 29:ShowWindow(win,SW_HIDE);return 1;
+ }
+ return 0;
+}
+
+static i64 actionOp(int op,i64 arg,const string& data){
+ static WINDOWPLACEMENT saved={sizeof saved};
+ static LONG_PTR style=0;
+ switch(op){
+ case 74:{
+  // Interpret a wall clock time in the user's local zone. Reject normalized
+  // dates (including times skipped during the spring daylight saving change).
+  if(data.size()!=16||data[4]!='-'||data[7]!='-'||data[10]!=' '||data[13]!=':')return 0;
+  for(size_t i=0;i<16;++i)if(i!=4&&i!=7&&i!=10&&i!=13&&(data[i]<'0'||data[i]>'9'))return 0;
+  tm local={};local.tm_isdst=-1;
+  local.tm_year=stoi(data.substr(0,4))-1900;local.tm_mon=stoi(data.substr(5,2))-1;
+  local.tm_mday=stoi(data.substr(8,2));local.tm_hour=stoi(data.substr(11,2));local.tm_min=stoi(data.substr(14,2));
+  if(local.tm_year<100||local.tm_year>138)return 0;
+  auto when=mktime(&local);char check[24]={};
+  if(when<=time(nullptr)+10||when>2147483647||!strftime(check,sizeof check,"%Y-%m-%d %H:%M",&local)||data!=check)return 0;
+  return when;
+ }
+ case 75:{
+  auto later=time(nullptr)+3600;tm local={};localtime_s(&local,&later);
+  char value[24]={};strftime(value,sizeof value,"%Y-%m-%d %H:%M",&local);output=value;return 1;
+ }
+ case 70:{
+  if(headless||data.empty()||data.size()>4096)return 0;
+  auto url=wide(data);
+  if(url.find_first_of(L" \t\r\n\\\"")!=wstring::npos||url.find(L'\0')!=wstring::npos)return 0;
+  size_t start=url.rfind(L"https://",0)==0?8:url.rfind(L"http://",0)==0?7:0;
+  if(!start)return 0;
+  auto host=url.substr(start,url.find_first_of(L"/?#",start)-start);
+  if(host.empty()||host.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")!=wstring::npos)return 0;
+  CharLowerBuffW(host.data(),(DWORD)host.size());
+  bool trusted=false;
+  for(wstring domain:{L"telegram.org",L"telegram.me",L"telegram.dog",L"t.me",L"telegra.ph",L"te.legra.ph",L"graph.org",L"fragment.com",L"telesco.pe"}){
+   if(host==domain||(host.size()>domain.size()&&host.compare(host.size()-domain.size()-1,domain.size()+1,L"."+domain)==0))trusted=true;
+  }
+  if(!trusted&&MessageBoxW(win,(L"Open this website in your browser?\n\n"+url).c_str(),L"Sponsored link",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return 0;
+  return (INT_PTR)ShellExecuteW(win,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL)>32;
+ }
+ case 71:if(!headless)MessageBoxW(win,wide(data).c_str(),L"Sponsor info",MB_OK|MB_ICONINFORMATION);return 1;
+ case 72:{
+  if(headless)return 0;
+  auto menu=CreatePopupMenu();auto items=Json::parse(data);
+  auto title=wide(items.at("title").get<string>());
+  AppendMenuW(menu,MF_DISABLED|MF_STRING,0,title.c_str());AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+  int i=1;for(auto& v:items.at("options"))AppendMenuW(menu,MF_STRING,i++,wide(v.get<string>()).c_str());
+  POINT p;GetCursorPos(&p);int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,win,nullptr);DestroyMenu(menu);return selected;
+ }
+ case 73:{
+  if(headless)return 0;
+  if(arg&&!style){
+   GetWindowPlacement(win,&saved);style=GetWindowLongPtrW(win,GWL_STYLE);
+   MONITORINFO mi={sizeof mi};GetMonitorInfoW(MonitorFromWindow(win,MONITOR_DEFAULTTONEAREST),&mi);
+   auto r=mi.rcMonitor;SetWindowLongPtrW(win,GWL_STYLE,style&~WS_OVERLAPPEDWINDOW);
+   SetWindowPos(win,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);
+   SetFocus(win);
+  }else if(!arg&&style){
+   SetWindowLongPtrW(win,GWL_STYLE,style);style=0;SetWindowPlacement(win,&saved);
+   SetWindowPos(win,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);
+  }
+  return 1;
+ }
  }
  return 0;
 }

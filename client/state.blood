@@ -14,6 +14,8 @@ pub struct Chat {
     path: str = ""
     requested: bool = false
     draft: str = ""
+    ttl: i64 = 0
+    sponsor: Campaign = Campaign {}
     user: i64 = 0
     marked: bool = false
     folders: Vec<Place> = []
@@ -21,6 +23,7 @@ pub struct Chat {
 pub struct Post {
     id: i64 = 0
     body: str = ""
+    service: bool = false
     mine: bool = false
     status: str = ""
     stamp: str = ""
@@ -56,6 +59,13 @@ pub struct Model {
     rows: Vec<u64> = []
     posts: Vec<Post> = []
     active: i64 = 0
+    sponsor_epoch: i64 = 0
+    sponsor_depth: i32 = 0
+    sponsor_height: i32 = 0
+    sponsor_video: i64 = 0
+    sponsor_link: str = ""
+    sponsor_report: i64 = 0
+    sponsor_colors: Vec<Place> = []
     lookup: bool = false
     editing: i64 = 0
 
@@ -88,6 +98,10 @@ pub struct Model {
     emoji_page: u64 = 0
     folders: Vec<Folder> = []
     naming: bool = false
+    folder_start: u64 = 0
+    picks: Vec<i64> = []
+    scheduling: bool = false
+    send_at: i64 = 0
     profile: i64 = 0
     blocked: bool = false
     block_ready: bool = false
@@ -253,6 +267,15 @@ fn avatar(mut c: Chat, row: std.json.Cursor) {
         if (try p.field("small")) is .Ok(f) { c.avatar = num(f, "id"); c.path = path(f) }
     }
 }
+fn duration_label(seconds: i64) -> str {
+    if seconds == 0 { return "Off" }
+    if seconds == 86400 { return "1 day" }
+    if seconds == 604800 { return "1 week" }
+    if seconds % 86400 == 0 { return "${seconds / 86400} days" }
+    if seconds % 3600 == 0 { return "${seconds / 3600} h" }
+    if seconds % 60 == 0 { return "${seconds / 60} min" }
+    "${seconds} s"
+}
 fn content(mut p: Post, c: std.json.Cursor) {
     let t = tag(c)
     p.plain = t == "messageText"
@@ -260,6 +283,14 @@ fn content(mut p: Post, c: std.json.Cursor) {
     p.asked = false
     p.file = 0
     p.path = ""
+    p.service = t == "messageChatSetMessageAutoDeleteTime"
+    if p.service {
+        let ttl = num(c, "message_auto_delete_time")
+        p.mine = false
+        p.author = 0
+        p.body = if ttl == 0 { "Auto-delete turned off" } else { "New messages auto-delete after ${duration_label(ttl)}" }
+        return
+    }
     p.body = t.replace("message", "")
     if t == "messageText" {
         if (try c.field("text")) is .Ok(v) { p.body = field(v, "text") }
@@ -329,6 +360,7 @@ fn drop_post(mut s: Model, id: i64) {
 }
 fn merge(mut s: Model, m: std.json.Cursor) needs { Native } {
     if num(m, "chat_id") != s.active { return }
+    if (try m.field("scheduling_state")) is .Ok(schedule) { if !tag(schedule).is_empty() { return } }
     let id = num(m, "id")
     if id == 0 { return }
     let p = Post { id: id, mine: flag(m, "is_outgoing"), stamp: stamp(num(m, "date")), edited: num(m, "edit_date") > 0 }

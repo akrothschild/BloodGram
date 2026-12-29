@@ -103,19 +103,39 @@ fn sidebar(mut s: Model, h: i32) needs { Native } {
     label(59, 20, 140, "BloodGram", INK, -21)
     label(196, 21, 100, s.connection, PINK, 13)
     label(16, 57, 275, "Search chats or open @username", SOFT, 14)
-    edit(15, 85, if s.query.starts_with("@") { 191 } else { 278 }, 2, false)
-    if s.query.starts_with("@") { btn(214, 86, 79, "Open", LINE, 30) }
-    tab(12, 139, 43, "All", s.filter == 0, 32)
-    tab(59, 139, 76, "Personal", s.filter == -1, 33)
-    tab(139, 139, 69, "Unread", s.filter == -2, 34)
-    tab(212, 139, 84, folder_title(s), s.filter > 0, 35)
-    let y = 184i32
-    if !s.voice.phase.is_empty() { call_bar(s); y = 308 }
+    let open = s.query.starts_with("@") && !s.naming
+    let _ = paint(4, 12, 83, if open { 207 } else { 284 }, 33, 0, 0, 2, "")
+    if open { tab(224, 83, 72, "Open", false, 30) }
+    let y = 167i32
+    if s.naming {
+        label(12, 121, 282, "Folder name · 1–12 characters", SOFT, 14)
+        let _ = paint(4, 12, 148, 284, 33, 0, 0, 1, "")
+        tab(12, 188, 182, "Create · ${s.picks.len()} selected", true, 37)
+        tab(200, 188, 96, "Cancel", false, 90)
+        y = 229
+    } else {
+        tab(12, 124, 54, "All", s.filter == 0, 32)
+        tab(71, 124, 91, "Personal", s.filter == -1, 33)
+        tab(167, 124, 84, "Unread", s.filter == -2, 34)
+        tab(256, 124, 40, "+", false, 35)
+        if !s.folders.is_empty() {
+            for j in s.folder_start..s.folders.len() {
+                if j >= s.folder_start + 3 { break }
+                let f = s.folders[j].clone()
+                let step = if s.folders.len() > 3 { 84i32 } else { 96i32 }
+                tab(12 + (j - s.folder_start).to_i32() * step, 163, step - 4, f.name, f.id == s.filter, 500 + j.to_i32())
+            }
+            if s.folders.len() > 3 { tab(264, 163, 32, "›", false, 45) }
+            y = 204
+        }
+    }
+    if !s.voice.phase.is_empty() { call_bar(s, y); y = y + 124 }
     for j in s.first..s.rows.len() {
         if y + 70 > h - 105 { break }
         let i = s.rows[j]
         let c = s.chats[i].clone()
-        box(8, y, 292, 68, if c.id == s.active { 0x40202c } else { PANEL }, 12, 1000 + i.to_i32())
+        let selected = if s.naming { for pick in s.picks { if pick == c.id { break true } } else { false } } else { c.id == s.active }
+        box(8, y, 292, 68, if selected { 0x40202c } else { PANEL }, 12, 1000 + i.to_i32())
         box(18, y + 12, 44, 44, 0x542a39, 22, 0)
         if !c.path.is_empty() { let _ = paint(7, 18, y + 12, 44, 44, 0, 0, 0, c.path) }
         else {
@@ -128,14 +148,16 @@ fn sidebar(mut s: Model, h: i32) needs { Native } {
         label(74, y + 9, 158, c.name, INK, -16)
         label(233, y + 9, 61, c.stamp, SOFT, 12)
         label(74, y + 34, 178, c.last, SOFT, 14)
-        if c.unread > 0 || c.marked {
+        if s.naming { center(251, y + 25, 41, if selected { "✓" } else { "○" }, PINK, -19) }
+        else if c.unread > 0 || c.marked {
             box(255, y + 34, 36, 24, RED, 12, 0)
             center(255, y + 26, 36, if c.unread > 0 { "${c.unread}" } else { "•" }, INK, -12)
         }
         y = y + 70
     }
     if s.rows.is_empty() { center(0, y + 8, 308, if s.listing { "Loading chats…" } else { "No matching chats" }, SOFT, 15) }
-    btn(14, h - 103, 280, "Saved Messages", LINE, 40)
+    if s.naming { label(14, h - 92, 281, "Select chats for the folder", SOFT, 15) }
+    else { btn(14, h - 103, 280, "Saved Messages", LINE, 40) }
     btn(14, h - 55, 144, if s.listing { "Loading…" } else if s.more_chats { "Load more" } else { "Back to top" }, LINE, 21)
     btn(168, h - 55, 126, if s.logout { "Confirm logout" } else { "Log out" }, if s.logout { RED } else { LINE }, 22)
 }
@@ -145,11 +167,29 @@ fn author(s: Model, id: i64) -> str {
 }
 fn history(mut s: Model, right: i32, bottom: i32) needs { Native } {
     let top = if s.search { 138i32 } else { 80i32 }
+    let ads = !s.search && s.term.is_empty() && !s.chats[s.selected].sponsor.ads.is_empty()
+    let bot = s.chats[s.selected].sponsor.bot
+    let gap = s.chats[s.selected].sponsor.gap
+    if ads && bot { top = top + sponsor_card(mut s, 0, right, top, bottom, top) }
     let limit = (right - 340) * 4 / 5
     let _ = paint(8, 308, top, right - 308, bottom - top, 0, 0, 0, "")
-    let y = bottom + s.scroll
+    if ads && !bot { let _ = sponsor_card(mut s, 0, right, top, bottom, bottom) }
+    let depth = if s.sponsor_height > 0 { s.sponsor_depth } else { 0i32 }
+    let y = bottom + s.scroll - depth
     for i in 0..s.posts.len() {
+        if ads && !bot && gap > 0 && i > 0 && i % gap.to_u64() == 0 {
+            y = y - sponsor_card(mut s, i / gap.to_u64(), right, top, bottom, y)
+        }
         let p = s.posts[i].clone()
+        if p.service {
+            y = y - 43
+            if y < bottom && y + 35 >= top {
+                let sw = paint(12, 0, 0, right - 340, 40, SOFT, 14, 0, p.body) + 32
+                box((right + 308 - sw) / 2, y, sw, 33, PANEL, 16, 0)
+                center(308, y - 4, right - 308, p.body, SOFT, 14)
+            }
+            continue
+        }
         let measured = paint(12, 0, 0, limit, 20000, INK, 16, 0, p.body) + 32
         let width = if measured > limit || p.reply != 0 { limit } else if measured < 260 { 260i32 } else { measured }
         let x = if p.mine { right - width - 18 } else { 326i32 }
@@ -217,7 +257,7 @@ fn history(mut s: Model, right: i32, bottom: i32) needs { Native } {
         }
     }
     let _ = paint(9, 0, 0, 0, 0, 0, 0, 0, "")
-    s.maximum = s.scroll + top - y + 60
+    s.maximum = s.scroll + top - y + 60 - depth
     if s.maximum < 0 { s.maximum = 0 }
     if s.scroll > s.maximum { s.scroll = s.maximum }
     if y >= top + 54 && (s.loading || s.more) { btn((308 + right) / 2 - 82, top + 5, 164, if s.loading { "Loading…" } else { "Older messages" }, LINE, 24) }
@@ -225,6 +265,11 @@ fn history(mut s: Model, right: i32, bottom: i32) needs { Native } {
 }
 fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
     sidebar(mut s, h)
+    if s.naming {
+        center(308, h / 2 - 48, w - 308, "New folder", INK, -22)
+        center(308, h / 2, w - 308, "Name your folder and select chats on the left.", SOFT, 16)
+        return 37
+    }
     if s.active == 0 {
         logo((w + 308) / 2 - 32, h / 2 - 70, 64)
         center(308, h / 2, w - 308, "Choose a conversation", INK, -22)
@@ -233,9 +278,10 @@ fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
     let c = s.chats[s.selected].clone()
     let r = if s.details && w > 1040 { w - 242 } else { w }
     box(309, 0, r - 309, 71, PANEL, 0, 0)
-    box(318, 7, r - 513, 57, PANEL, 10, 26)
-    label(330, 11, r - 521, c.name, INK, -19)
-    label(330, 36, r - 521, c.kind, SOFT, 14)
+    box(318, 7, r - 622, 57, PANEL, 10, 26)
+    label(330, 11, r - 630, c.name, INK, -19)
+    label(330, 36, r - 630, c.kind, SOFT, 14)
+    btn(r - 301, 14, 106, if c.ttl == 0 { "Auto-delete" } else { "⏱ ${duration_label(c.ttl)}" }, LINE, 44)
     btn(r - 187, 14, 86, if s.search { "Close" } else { "Search" }, LINE, 25)
     btn(r - 92, 14, 78, if s.details { "Close" } else if c.user > 0 { "Profile" } else { "Info" }, LINE, if s.details { 39 } else { 26 })
     if s.details {
@@ -244,7 +290,7 @@ fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
             box(x, 71, 242, h - 71, PANEL, 0, 0)
         } else { box(x, 0, 242, h, PANEL, 0, 0) }
         profile_panel(s, x, c)
-        if r == w { return if s.naming { 37 } else { 0 } }
+        if r == w { return 0 }
     }
     if s.search {
         edit(326, 80, r - 434, 1, false)
@@ -257,14 +303,14 @@ fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
         btn((r + 308) / 2 - 90, h / 2 + 46, 180, "Stop recording", RED, 67)
         return 0
     }
-    let base = h - if context { 165i32 } else { 95i32 }
+    let base = h - if s.scheduling { 162i32 } else if context { 165i32 } else { 95i32 }
     if s.reacting != 0 {
         history(mut s, r, base - 197)
         emoji_panel(s, r, base)
     }
     else if s.picker.is_empty() { history(mut s, r, base) }
     else { gallery_view(mut s, r, h) }
-    if context {
+    if context && !s.scheduling {
         let j = post_index(s, s.reply)
         let title = if s.editing != 0 { "Editing message" } else if s.clip > 0 { "${media_name(s.clip)}   ·   ${s.attach}" } else if !s.attach.is_empty() { "File   ·   ${s.attach}" } else if j < s.posts.len() { "Reply   ·   ${s.posts[j].body}" } else { "Reply" }
         if s.clip > 0 && s.asset == 0 {
@@ -274,17 +320,33 @@ fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
         } else { label(328, h - 128, r - 450, title, PINK, 14) }
         btn(r - 100, h - 136, 84, "Clear", LINE, 90)
     }
+    if s.scheduling {
+        let draft = input(0).trim()
+        label(324, h - 157, r - 340, if draft.is_empty() { "Media attachment" } else { draft }, INK, 16)
+        label(324, h - 128, r - 340, "Schedule in local time · YYYY-MM-DD HH:MM", SOFT, 15)
+        edit(324, h - 61, r - 552, 1, false)
+        btn(r - 220, h - 60, 90, "Cancel", LINE, 90)
+        btn(r - 122, h - 60, 106, if s.pending { "…" } else { "Schedule" }, RED, 43)
+        return 43
+    }
     btn(321, h - 60, 40, "+", LINE, 28)
     btn(366, h - 60, 50, "GIF", LINE, 60)
     btn(421, h - 60, 74, "Stickers", LINE, 61)
-    edit(502, h - 61, r - 608, 0, false)
+    let later = s.editing == 0
+    edit(502, h - 61, if later { r - 698 } else { r - 608 }, 0, false)
+    if later { btn(r - 191, h - 60, 88, "Schedule", LINE, 42) }
     btn(r - 97, h - 60, 81, if s.pending { "…" } else if s.editing != 0 { "Save" } else { "Send" }, RED, 29)
-    if s.naming { 37 } else if s.search { 27 } else { 29 }
+    if s.search { 27 } else { 29 }
 }
 fn draw(mut s: Model) -> i64 needs { Native } {
     let w = sys(12, 0, "").to_i32()
     let h = sys(13, 0, "").to_i32()
     box(0, 0, w, h, BG, 0, 0)
+    s.sponsor_height = 0
+    if s.active != 0 && s.selected < s.chats.len() {
+        for j in 0..s.chats[s.selected].sponsor.ads.len() { s.chats[s.selected].sponsor.ads[j].visible = false }
+        if s.sponsor_video != 0 { sponsor_player(mut s, w, h); return sys(14, 0, "") }
+    }
     let id = if s.stage == "Ready" { conversation(mut s, w, h) } else { welcome(s, w, h) }
     if !s.notice.is_empty() {
         if s.stage == "Ready" { label(327, h - 90, w - 355, s.notice, PINK, 14) }
@@ -297,15 +359,15 @@ fn tab(x: i32, y: i32, w: i32, text: str, selected: bool, key: i32) needs { Nati
     box(x, y, w, 33, if selected { 0x512031 } else { LINE }, 10, key)
     center(x, y - 4, w, text, if selected { PINK } else { INK }, -14)
 }
-fn call_bar(s: Model) needs { Native } {
-    box(10, 184, 288, 116, 0x3e1c2a, 14, 0)
+fn call_bar(s: Model, y: i32) needs { Native } {
+    box(10, y, 288, 116, 0x3e1c2a, 14, 0)
     let name = user_index(s, s.voice.peer)
-    label(22, 190, 265, if name < s.people.len() { s.people[name].name.clone() } else { "Telegram voice" }, INK, -16)
+    label(22, y + 6, 265, if name < s.people.len() { s.people[name].name.clone() } else { "Telegram voice" }, INK, -16)
     let elapsed = if s.voice.started == 0 { "" } else { "   ${(clock() - s.voice.started) / 1000}s" }
-    label(22, 216, 265, "${s.voice.phase}$elapsed   ${s.voice.emoji}", PINK, 15)
-    if s.voice.phase == "Incoming call" { btn(20, 248, 132, "Answer · mic", 0x21644b, 71) }
-    else if s.voice.started > 0 { btn(20, 248, 132, if s.voice.muted { "Unmute" } else { "Mute" }, LINE, 73) }
-    btn(161, 248, 126, if s.voice.accepted { "Hang up" } else { "Decline" }, RED, 72)
+    label(22, y + 32, 265, "${s.voice.phase}$elapsed   ${s.voice.emoji}", PINK, 15)
+    if s.voice.phase == "Incoming call" { btn(20, y + 64, 132, "Answer · mic", 0x21644b, 71) }
+    else if s.voice.started > 0 { btn(20, y + 64, 132, if s.voice.muted { "Unmute" } else { "Mute" }, LINE, 73) }
+    btn(161, y + 64, 126, if s.voice.accepted { "Hang up" } else { "Decline" }, RED, 72)
 }
 fn profile_panel(s: Model, x: i32, c: Chat) needs { Native } {
     let i = user_index(s, s.profile)
@@ -328,11 +390,7 @@ fn profile_panel(s: Model, x: i32, c: Chat) needs { Native } {
     let _ = paint(10, x + 19, 289, 204, 100, INK, 15, 0, s.bio)
     if s.profile != c.user && s.profile > 0 { btn(x + 20, 390, 202, "Message", LINE, 38) }
     if s.callable && s.voice.phase.is_empty() { btn(x + 20, 440, 202, "Voice call", RED, 70) }
-    if s.naming {
-        label(x + 18, 490, 209, "Folder name · 1–12 characters", SOFT, 14)
-        edit(x + 18, 519, 206, 1, false)
-        btn(x + 18, 571, 206, "Create with this chat", RED, 37)
-    } else {
+    if !s.naming {
         if s.profile == c.user { btn(x + 20, 491, 202, "Add chat to folder", LINE, 36) }
         if s.profile > 0 && s.block_ready {
             btn(x + 20, 543, 202, if s.blocked { "Unblock user" } else { "Block user" }, LINE, 41)
@@ -386,4 +444,69 @@ fn emoji_panel(s: Model, right: i32, bottom: i32) needs { Native } {
         box(left, top, 42, 42, LINE, 10, 300 + j.to_i32())
         center(left, top, 42, s.options[k], INK, 22)
     }
+}
+
+// A channel card grows into view from below the history. Bot bars stay pinned.
+fn sponsor_card(mut s: Model, j: u64, right: i32, top: i32, bottom: i32, anchor: i32) -> i32 needs { Native } {
+    let i = s.selected
+    if j >= s.chats[i].sponsor.ads.len() { return 0 }
+    let a = s.chats[i].sponsor.ads[j].clone()
+    if !sponsor_ready(a) { return 0 }
+    let bot = s.chats[i].sponsor.bot
+    let x = 326i32
+    let w = if bot || right < 944 { right - 344 } else { 600i32 }
+    let icon = if a.icon.path.is_empty() { 0i32 } else { 48i32 }
+    let left = x + 14 + if bot { 0i32 } else { icon }
+    let tw = w - 28 - icon
+    let th = paint(11, 0, 0, tw, 20000, INK, 16, 0, a.text)
+    let mh = if a.media.clip > 0 { 182i32 } else { 0i32 }
+    let height = 55 + th + mh + if bot { 0i32 } else { 50i32 }
+    let y = if bot { top } else { anchor - height - 8 }
+    if !bot && j == 0 {
+        s.sponsor_height = height + 8
+        if s.sponsor_depth > s.sponsor_height { s.sponsor_depth = s.sponsor_height }
+        y = bottom - s.sponsor_depth
+    }
+    if y >= bottom || y + height <= top { return height + 8 }
+    let key = 40000000 + j.to_i32() * 10
+    box(x, y, w, height, 0x1c2431, 12, key)
+    box(x, y + 8, 3, height - 16, a.color, 1, 0)
+    let badge = if a.recommended { "Recommended" } else if bot { "Ad" } else { "Sponsored" }
+    let pad = if a.recommended { 113i32 } else if bot { 30i32 } else { 85i32 }
+    label(left, y + 8, pad, badge, 0x79bbff, -14)
+    label(left + pad, y + 8, tw - pad - 42, a.title, a.color, -16)
+    tab(left + tw - 36, y + 4, 36, "•••", false, key + 2)
+    if icon > 0 && y + 9 >= top && y + 49 <= bottom {
+        let _ = paint(7, if bot { x + w - 54 } else { x + 8 }, y + 9, 40, 40, 0, 0, 0, a.icon.path)
+    }
+    let ready = true
+    if mh > 0 {
+        let mx = left + (tw - 174) / 2
+        let my = y + 40
+        box(mx, my, 174, 174, BG, 6, key + 1)
+        ready = paint(13, mx, my, 174, 174, 0, a.media.clip + 10, 0, a.media.path) > 0
+        if a.media.clip == 6 || a.media.clip == 1 { tab(mx + 92, my + 137, 78, "Expand", false, key + 3) }
+    }
+    let ty = y + 40 + mh
+    let _ = paint(10, left, ty, tw, th, INK, 16, 0, a.text)
+    if !bot {
+        box(left, ty + th + 9, tw, 40, LINE, 8, key)
+        center(left, ty + th + 9, tw, a.button, a.color, -15)
+    }
+    s.chats[i].sponsor.ads[j].visible = ready && y >= top && ty + th <= bottom
+    height + 8
+}
+fn sponsor_player(mut s: Model, w: i32, h: i32) needs { Native } {
+    for j in 0..s.chats[s.selected].sponsor.ads.len() {
+        let a = s.chats[s.selected].sponsor.ads[j].clone()
+        if a.id != s.sponsor_video || a.hidden { continue }
+        let key = 40000000 + j.to_i32() * 10
+        let side = if w < h - 132 { w } else { h - 132 }
+        label(22, 18, w - 154, a.title, a.color, -18)
+        btn(w - 112, 10, 96, "Close", LINE, key + 5)
+        let _ = paint(13, (w - side) / 2, 60, side, side, 0, a.media.clip, key + 1, a.media.path)
+        btn(w / 2 - 150, h - 58, 300, a.button, LINE, key)
+        return
+    }
+    close_sponsor_video(mut s)
 }

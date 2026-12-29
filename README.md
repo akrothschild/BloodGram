@@ -1,4 +1,4 @@
-# BloodGram 0.3.0 for Windows x64
+# BloodGram 0.4.0 for Windows x64
 
 [![Built with Blood](https://img.shields.io/badge/Built_with-Blood-cf1020)](https://blood-lang.org/) ![Windows x64](https://img.shields.io/badge/Windows-x64-2563eb) ![Electron free](https://img.shields.io/badge/Electron-free-238636)
 
@@ -30,13 +30,19 @@ If setup fails, restart and choose **Change API settings**. A failed database ke
 ## Messaging
 
 - Filter loaded chats with **All**, **Personal** and **Unread**. Personal includes private bot chats. Search by title within the selected list. Scroll the left pane and choose **Load more** for additional chats. Enter an @username and choose **Open** to look up that public chat. The **Saved Messages** button is at the bottom of the chat list.
-- Select a conversation to request history. Viewing the latest messages in a foreground chat can mark messages read. Scroll upward for older pages. **Search** queries the selected conversation. **Info** or **Profile** opens the side panel. Click a sender name to inspect their profile in a group.
+- Select a conversation to load history. If Telegram initially returns just the latest cached message, BloodGram requests older messages automatically. Viewing the latest messages in a foreground chat can mark messages read. Scroll upward for older pages. **Search** queries the selected conversation. **Info** or **Profile** opens the side panel. Click a sender name to inspect their profile in a group.
 - Use **Enter** in the message field or **Send** to send. **+** lets you attach a document, GIF, round video or sticker, or start a camera recording. **Reply** attaches a reference. **Clear** or Escape cancels an attachment, reply or edit. **Save** on supported incoming files opens a save dialog after download.
+- Write a draft or attach media and choose **Schedule** beside Send. Enter a future date and time in your computer's local time zone using `YYYY-MM-DD HH:MM`, then confirm. Telegram handles delivery. Choose **Schedule** with an empty composer to see pending messages. The list is read-only.
+- Choose **Auto-delete** or the active timer in the chat header. Confirm the new interval to change it for everyone in that chat, subject to Telegram permissions. Timer changes appear as centered notices. This does not change your account-wide default.
 - Right-click a message for available actions, including editing your text, copying permitted text and requesting local deletion in private chats. Telegram can reject requests based on permissions. Check the conversation before manually retrying a failed send.
+
+### Sponsored messages
+
+BloodGram requests [Telegram sponsored messages](https://core.telegram.org/api/sponsored-messages) for channels and bots. Scroll past the newest channel post to see an available sponsored card. Bot ads appear above the conversation. Use the card menu for sponsor details or to report eligible ads. The app caches results for five minutes and sends view and click events to Telegram. External sites normally require confirmation. Telegram links to public chats and posts open in the client where supported. Some deep links, formatting and custom emoji decoration are unavailable.
 
 ## Folders, reactions, media and calls
 
-- Choose **Folders** above the chat list to switch between Telegram folders. To create one, open a conversation, click its header and choose **Add chat to folder**. Choose a folder or create one with a name of 1–12 characters. These actions change your Telegram account. Folder deletion, removal and rule editing are outside this build.
+- Choose **+** beside Unread, enter a folder name, select one or more chats, then choose **Create**. Click a folder tab to filter chats. Use **›** for more folders. Drag a chat onto a folder tab to add it, or open the chat header and choose **Add chat to folder**. These changes sync through Telegram. Folder deletion, removal and rule editing are outside this build.
 - Choose **♡ +** under a message for standard reactions available through Telegram. Click a reaction chip to add or remove your own reaction. The client shows the first nine reaction types per message. Custom emoji counts use a placeholder. Paid reactions cannot be purchased.
 - Choose **GIF** for saved GIFs or **Stickers** for recent, favorite and installed stickers. Select a tile, then press **Send**. Visible photos, stickers, GIFs, round videos and videos up to 60 seconds download automatically. Up to five visible animations or short videos loop silently. Click a video for sound or use **Play voice message** to listen and click again to stop.
 - Right-click a message, choose **Forward**, click a destination in the chat list and confirm the recipient. Escape cancels the selection. Telegram can reject protected content. Forwarded channel photos display inline.
@@ -51,7 +57,7 @@ The Windows LocalAppData known folder contains a BloodGram directory. The app st
 
 ## Verification and limits
 
-Development checks used offline fixtures. End-to-end delivery, Telegram folder changes, reaction permissions, camera recording, microphone capture and live voice calls require separate verification. Unofficial-client account risk remains. Start with the chat list and use Saved Messages for a first private send.
+Development checks used offline fixtures. Live sponsored content, scheduled delivery, auto-delete changes, Telegram folder changes, reaction permissions, camera recording, microphone capture and live voice calls require separate verification. Unofficial-client account risk remains. Start with the chat list and use Saved Messages for a first private send.
 
 The client targets personal messaging. Video calls, group calls, screen sharing, new account registration, purchase challenges, advanced channel administration and archive views are unsupported. Some media and service events appear as text labels. Unsupported authorization states are shown explicitly. This build is for local evaluation. Review Telegram's API terms, branding, data handling and all distribution licenses before sharing it.
 

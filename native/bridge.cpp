@@ -125,7 +125,7 @@ static bool parameters(string* testPacket=nullptr){
  string dir=utf(home.generic_wstring());
  auto data=R"({"@type":"setTdlibParameters","@extra":"setup","database_directory":")"+dir+
  R"(/db","files_directory":")"+dir+R"(/files","database_encryption_key":")"+key+
- R"(","use_file_database":true,"use_chat_info_database":true,"use_message_database":true,"system_language_code":"en","device_model":"Windows PC","system_version":"Windows x64","application_version":"BloodGram 0.3.0",)"+cfg+"}";
+ R"(","use_file_database":true,"use_chat_info_database":true,"use_message_database":true,"system_language_code":"en","device_model":"Windows PC","system_version":"Windows x64","application_version":"BloodGram 0.4.0",)"+cfg+"}";
  if(testPacket)*testPacket=data;else sendJson(clientId,data.c_str());wipe(key);wipe(cfg);wipe(data);return true;
 }
 static bool vaultTest(){
@@ -149,6 +149,7 @@ API i64 bg_call(int op,i64 arg,const char*data,size_t n){
  if(!op)return output.size();
  string s(n?data:"",n);
  if(op>=40&&op<50)return audioOp(op,arg,s);
+ if(op>=70)return actionOp(op,arg,s);
  if(op>=50)return mediaOp(op,arg,s);
  switch(op){
  case 1:return load();

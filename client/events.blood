@@ -10,6 +10,21 @@ fn expire(mut s: Model, now: i64) needs { Native } {
 }
 fn handle(mut s: Model, id: i64) needs { Native } {
     if id < 10 { return }
+    if s.sponsor_video != 0 && id == 90 { close_sponsor_video(mut s); return }
+    if s.stage == "Ready" && s.scheduling && (id < 70 || id > 73) {
+        if id == 90 && !s.pending { s.scheduling = false; s.notice = ""; set(1, "") }
+        if id == 43 && !s.pending {
+            let when = sys(74, 0, input(1).trim())
+            if when == 0 { s.notice = "Enter a future local time · YYYY-MM-DD HH:MM"; return }
+            s.send_at = when
+            send_post(mut s)
+            if !s.pending { s.send_at = 0 }
+        }
+        return
+    }
+    if id >= 50000000 && s.stage == "Ready" { folder_drop(s, id); return }
+    if id >= 40000000 && s.stage == "Ready" && s.active != 0 { sponsor_action(mut s, id); return }
+    if s.sponsor_video != 0 { return }
     if s.reacting != 0 {
         if id >= 300 && id <= 327 { pick_reaction(mut s, id); return }
         s.reacting = 0
@@ -50,6 +65,34 @@ fn handle(mut s: Model, id: i64) needs { Native } {
     if s.recording && id != 67 && id != 72 { return }
     if s.encoding && (id >= 1000000 && id < 10000000 || id == 22 || id == 38) { return }
     if id >= 70 && id <= 73 { voice_action(mut s, id); return }
+    if s.naming {
+        if id == 90 { s.naming = false; s.picks = []; s.notice = ""; set(1, ""); return }
+        if id >= 1000 && id < 1000000 { toggle_pick(mut s, (id - 1000).to_u64()); s.notice = ""; return }
+        if id != 37 && id != 91 && id != 92 && id != 93 && id != 21 { return }
+    }
+    if id >= 500 && id < 532 {
+        let j = (id - 500).to_u64()
+        if j < s.folders.len() { let mode = s.folders[j].id; choose(mut s, mode) }
+        return
+    }
+    if id == 45 {
+        s.folder_start = if s.folder_start + 3 < s.folders.len() { s.folder_start + 3 } else { 0 }
+        return
+    }
+    if id == 44 && s.active != 0 { auto_delete(s); return }
+    if id == 42 && s.active != 0 && !s.pending && !s.encoding && s.editing == 0 && s.picker.is_empty() {
+        if input(0).trim().is_empty() && s.attach.is_empty() && s.asset == 0 {
+            request("getChatScheduledMessages", "queue${s.sponsor_epoch}", ",\"chat_id\":${s.active}")
+            return
+        }
+        s.details = false
+        s.scheduling = true
+        s.search = false
+        s.notice = ""
+        let _ = sys(75, 0, "")
+        set(1, result())
+        return
+    }
     if id == 41 || id >= 31 && id <= 39 { chat_controls(mut s, id); return }
     if (id == 40 || id == 30 && s.query.starts_with("@")) && !s.pending && !s.lookup && !s.encoding && clock() >= s.retry {
         if id == 30 {
@@ -80,13 +123,20 @@ fn handle(mut s: Model, id: i64) needs { Native } {
             let i = (id - 10000000).to_u64()
             if i < s.posts.len() { let who = s.posts[i].author; show_person(mut s, who) }
         } else if id == 28 || id >= 60 && id <= 68 || id >= 200 && id < 206 { media_actions(mut s, id) }
-        else if id == 94 {
+        else if id == 94 && s.sponsor_depth > 0 {
+            s.sponsor_depth = if s.sponsor_depth > 105 { s.sponsor_depth - 105 } else { 0 }
+        } else if id == 94 {
             s.scroll = s.scroll + 105
             if s.scroll > s.maximum {
                 s.scroll = s.maximum
                 if s.notice.is_empty() && clock() >= s.retry { page(mut s) }
             }
-        } else if id == 95 { s.scroll = if s.scroll > 105 { s.scroll - 105 } else { 0 } }
+        } else if id == 95 {
+            if s.scroll == 0 && s.sponsor_height > 0 && s.term.is_empty() {
+                s.sponsor_depth = s.sponsor_depth + 105
+                if s.sponsor_depth > s.sponsor_height { s.sponsor_depth = s.sponsor_height }
+            } else { s.scroll = if s.scroll > 105 { s.scroll - 105 } else { 0 } }
+        }
         else if id == 24 && clock() >= s.retry { page(mut s) }
         else if id == 25 {
             s.naming = false
@@ -164,11 +214,12 @@ fn run() -> u8 needs { Native } {
         if s.encoding { media_tick(mut s) }
         if changed {
             let _ = draw(mut s)
+            if s.stage == "Ready" && s.active != 0 && sys(26, 0, "") == 1 { sponsor_views(mut s) }
             if id == 25 && s.search { let _ = sys(20, 1, "") }
-            else if id == 36 && s.naming { let _ = sys(20, 1, "") }
+            else if (id == 35 || id == 36) && s.naming || id == 42 && s.scheduling { let _ = sys(20, 1, "") }
             else if id >= 1000 && id < 10000000 || id == 29 { let _ = sys(20, 0, "") }
         }
-        if s.stage == "Ready" && s.active != 0 && s.scroll == 0 && s.term.is_empty() && s.picker.is_empty() && !s.recording && !s.posts.is_empty() && sys(26, 0, "") == 1 {
+        if s.stage == "Ready" && s.active != 0 && !s.naming && s.scroll == 0 && s.sponsor_depth == 0 && s.sponsor_video == 0 && s.term.is_empty() && s.picker.is_empty() && !s.recording && !s.posts.is_empty() && sys(26, 0, "") == 1 {
             let latest = s.posts[0].id
             if latest != s.viewed && latest > 0 {
                 s.viewed = latest

@@ -1,0 +1,199 @@
+namespace client
+
+pub struct Sponsored {
+    id: i64 = 0
+    title: str = ""
+    text: str = ""
+    button: str = ""
+    url: str = ""
+    info: str = ""
+    color: i32 = 0x79bbff
+    recommended: bool = false
+    reportable: bool = false
+    media: Post = Post {}
+    icon: Post = Post {}
+    visible: bool = false
+    seen: bool = false
+    hidden: bool = false
+}
+pub struct Campaign {
+    ads: Vec<Sponsored> = []
+    expires: i64 = 0
+    requested: i64 = -1
+    gap: i64 = 0
+    bot: bool = false
+}
+fn request_sponsors(mut s: Model) needs { Native } {
+    let i = s.selected
+    if i >= s.chats.len() || s.active == 0 { return }
+    let who = user_index(s, s.chats[i].user)
+    let bot = who < s.people.len() && s.people[who].bot
+    if !bot && s.chats[i].kind != "Channel" { return }
+    if s.chats[i].sponsor.expires > clock() || s.chats[i].sponsor.requested == s.sponsor_epoch { return }
+    s.chats[i].sponsor = Campaign { requested: s.sponsor_epoch, bot: bot }
+    request("getChatSponsoredMessages", "sponsorList${s.sponsor_epoch}", ",\"chat_id\":${s.active}")
+}
+fn sponsor_palette(mut s: Model, c: std.json.Cursor) {
+    let .Ok(entries) = try c.field("colors") else { return }
+    let rows = entries
+    s.sponsor_colors = []
+    loop {
+        let .Some(v) = rows.next_elem() ?? .None else { break }
+        let .Ok(colors) = try v.field("dark_theme_colors") else { continue }
+        let values = colors
+        let .Some(first) = values.next_elem() ?? .None else { continue }
+        s.sponsor_colors.push(Place { id: num(v, "id"), order: first.as_i64() ?? 0 })
+    }
+}
+fn parse_sponsor(s: Model, row: std.json.Cursor) -> Sponsored needs { Native } {
+    let a = Sponsored { id: num(row, "message_id"), title: field(row, "title"), button: field(row, "button_text"), recommended: flag(row, "is_recommended"), reportable: flag(row, "can_be_reported") }
+    for color in s.sponsor_colors {
+        if color.id == num(row, "accent_color_id") && color.order > 0 { a.color = color.order.to_i32() }
+    }
+    if (try row.field("sponsor")) is .Ok(owner) {
+        a.url = field(owner, "url")
+        a.info = "${field(owner, "info")}\n${field(row, "additional_info")}".trim()
+        if (try owner.field("photo")) is .Ok(photo) {
+            if (try photo.field("sizes")) is .Ok(entries) {
+                let sizes = entries
+                if (sizes.next_elem() ?? .None) is .Some(size) {
+                    if (try size.field("photo")) is .Ok(f) { a.icon.file = num(f, "id"); a.icon.path = path(f) }
+                }
+            }
+        }
+    }
+    if (try row.field("content")) is .Ok(v) {
+        content(mut a.media, v)
+        if tag(v) == "messageVideo" { a.media.clip = 6 }
+        if tag(v) == "messageText" { a.text = a.media.body.clone() }
+        else if (try v.field("caption")) is .Ok(caption) { a.text = field(caption, "text") }
+    }
+    ensure_file(mut a.media)
+    ensure_file(mut a.icon)
+    move a
+}
+fn sponsor_file(mut s: Model, id: i64, file: str) {
+    for i in 0..s.chats.len() {
+        for j in 0..s.chats[i].sponsor.ads.len() {
+            if s.chats[i].sponsor.ads[j].media.file == id { s.chats[i].sponsor.ads[j].media.path = file.clone() }
+            if s.chats[i].sponsor.ads[j].icon.file == id { s.chats[i].sponsor.ads[j].icon.path = file.clone() }
+        }
+    }
+}
+fn sponsor_ready(a: Sponsored) -> bool {
+    !a.hidden && a.id != 0 && !a.url.is_empty() && (a.media.file == 0 || !a.media.path.is_empty()) && (a.icon.file == 0 || !a.icon.path.is_empty())
+}
+fn sponsor_views(mut s: Model) needs { Native } {
+    let i = s.selected
+    for j in 0..s.chats[i].sponsor.ads.len() {
+        let a = s.chats[i].sponsor.ads[j].clone()
+        if a.visible && !a.seen && sponsor_ready(a) {
+            s.chats[i].sponsor.ads[j].seen = true
+            request("viewMessages", "sponsorView", ",\"chat_id\":${s.active},\"message_ids\":[${a.id}],\"source\":{\"@type\":\"messageSourceChatHistory\"}")
+        }
+    }
+}
+fn report_sponsor(s: Model, choice: str) needs { Native } {
+    request("reportChatSponsoredMessage", "sponsorReport${s.sponsor_epoch}-${s.sponsor_report}", ",\"chat_id\":${s.active},\"message_id\":${s.sponsor_report},\"option_id\":${std.json.encode(choice)}")
+}
+fn report_result(mut s: Model, c: std.json.Cursor, t: str) needs { Native } {
+    if t == "reportSponsoredResultOptionRequired" {
+        let .Ok(entries) = try c.field("options") else { return }
+        let rows = entries
+        let options: Vec<str> = []
+        let labels = ""
+        loop {
+            let .Some(v) = rows.next_elem() ?? .None else { break }
+            if !options.is_empty() { labels = "$labels," }
+            labels = "$labels${std.json.encode(field(v, "text"))}"
+            options.push(field(v, "id"))
+        }
+        let pick = sys(72, 0, "{\"title\":${std.json.encode(field(c, "title"))},\"options\":[$labels]}")
+        if pick > 0 && pick.to_u64() <= options.len() { report_sponsor(s, options[pick.to_u64() - 1]); return }
+    } else if t == "reportSponsoredResultOk" || t == "reportSponsoredResultAdsHidden" {
+        for i in 0..s.chats.len() {
+            for j in 0..s.chats[i].sponsor.ads.len() {
+                if t == "reportSponsoredResultAdsHidden" || i == s.selected && s.chats[i].sponsor.ads[j].id == s.sponsor_report {
+                    s.chats[i].sponsor.ads[j].hidden = true
+                }
+            }
+        }
+        s.notice = if t == "reportSponsoredResultOk" { "Report sent to Telegram." } else { "Telegram has hidden sponsored messages." }
+        s.sponsor_depth = 0
+    } else if t == "reportSponsoredResultPremiumRequired" { s.notice = "Telegram Premium is required to hide ads." }
+    else { s.notice = "Telegram could not process the report." }
+    s.sponsor_report = 0
+}
+fn sponsor_response(mut s: Model, c: std.json.Cursor, t: str, extra: str) needs { Native } {
+    if s.active == 0 || s.selected >= s.chats.len() { return }
+    if extra == "sponsorList${s.sponsor_epoch}" && t == "sponsoredMessages" {
+        let .Ok(entries) = try c.field("messages") else { return }
+        let rows = entries
+        let i = s.selected
+        s.chats[i].sponsor.expires = clock() + 300000
+        s.chats[i].sponsor.gap = num(c, "messages_between")
+        s.chats[i].sponsor.ads = []
+        loop {
+            let .Some(row) = rows.next_elem() ?? .None else { break }
+            let a = parse_sponsor(s, row)
+            s.chats[i].sponsor.ads.push(move a)
+            if s.chats[i].sponsor.gap <= 0 || s.chats[i].sponsor.bot { break }
+        }
+    } else if extra == "sponsorReport${s.sponsor_epoch}-${s.sponsor_report}" && s.sponsor_report != 0 {
+        report_result(mut s, c, t)
+    } else if extra == "sponsorUrl${s.sponsor_epoch}" && !s.sponsor_link.is_empty() {
+        let link = s.sponsor_link.clone()
+        s.sponsor_link = ""
+        if t == "internalLinkTypePublicChat" || t == "internalLinkTypeBotStart" {
+            let username = if t == "internalLinkTypePublicChat" { field(c, "chat_username") } else { field(c, "bot_username") }
+            s.lookup = true
+            request("searchPublicChat", "lookup", ",\"username\":${std.json.encode(username)}")
+        } else if t == "internalLinkTypeMessage" {
+            request("getMessageLinkInfo", "sponsorPost${s.sponsor_epoch}", ",\"url\":${std.json.encode(link)}")
+        } else if t == "error" && num(c, "code") == 404 {
+            let _ = sys(70, 0, link)
+        } else { s.notice = "This Telegram link type is not supported yet." }
+    } else if extra == "sponsorPost${s.sponsor_epoch}" {
+        let i = chat_index(s, num(c, "chat_id"))
+        if i < s.chats.len() {
+            select_chat(mut s, i)
+            if (try c.field("message")) is .Ok(m) { merge(mut s, m) }
+        } else { s.notice = "This post is unavailable." }
+    }
+}
+fn close_sponsor_video(mut s: Model) needs { Native } {
+    let _ = sys(51, 0, "")
+    let _ = sys(73, 0, "")
+    s.sponsor_video = 0
+}
+fn sponsor_action(mut s: Model, key: i64) needs { Native } {
+    let j = ((key - 40000000) / 10).to_u64()
+    let cmd = key % 10
+    if j >= s.chats[s.selected].sponsor.ads.len() { return }
+    let a = s.chats[s.selected].sponsor.ads[j].clone()
+    if !sponsor_ready(a) { return }
+    if cmd == 5 { close_sponsor_video(mut s); return }
+    if cmd == 2 {
+        let choice = sys(39, 0, if a.reportable { "Sponsor info\nReport ad…" } else { "Sponsor info" })
+        if choice == 1 { let _ = sys(71, 0, "${a.title}\n\n${a.info}\n\n${a.url}") }
+        if choice == 2 && a.reportable { s.sponsor_report = a.id; report_sponsor(s, "") }
+        return
+    }
+    let full = s.sponsor_video != 0
+    if cmd == 0 || cmd == 1 {
+        let media = if cmd == 1 { "true" } else { "false" }
+        let expanded = if full { "true" } else { "false" }
+        request("clickChatSponsoredMessage", "sponsorClick", ",\"chat_id\":${s.active},\"message_id\":${a.id},\"is_media_click\":$media,\"from_fullscreen\":$expanded")
+    }
+    if !full && (cmd == 3 || cmd == 1 && a.media.clip == 6) {
+        s.sponsor_video = a.id
+        let _ = sys(73, 1, "")
+        let _ = sys(50, 6, a.media.path)
+        return
+    }
+    if full { close_sponsor_video(mut s) }
+    if s.sponsor_link.is_empty() {
+        s.sponsor_link = a.url.clone()
+        request("getInternalLinkType", "sponsorUrl${s.sponsor_epoch}", ",\"link\":${std.json.encode(a.url)}")
+    }
+}

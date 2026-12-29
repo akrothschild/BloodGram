@@ -12,6 +12,8 @@ fn page(mut s: Model) needs { Native } {
 }
 fn reset_history(mut s: Model) needs { Native } {
     let _ = sys(51, 0, "")
+    s.sponsor_depth = 0
+    if s.sponsor_video != 0 { close_sponsor_video(mut s) }
     s.forwarding = 0
     s.play = 0
     s.reacting = 0
@@ -33,6 +35,11 @@ fn select_chat(mut s: Model, i: u64) needs { Native } {
         s.chats[s.selected].draft = input(0)
         request("closeChat", "close", ",\"chat_id\":${s.active}")
     }
+    s.scheduling = false
+    s.send_at = 0
+    s.sponsor_epoch = s.sponsor_epoch + 1
+    s.sponsor_link = ""
+    s.sponsor_report = 0
     s.selected = i
     s.active = s.chats[i].id
     s.viewed = 0
@@ -46,6 +53,7 @@ fn select_chat(mut s: Model, i: u64) needs { Native } {
     set(0, s.chats[i].draft)
     request("openChat", "open", ",\"chat_id\":${s.active}")
     reset_history(mut s)
+    request_sponsors(mut s)
 }
 fn send_post(mut s: Model) needs { Native } {
     if s.active == 0 || s.reacting != 0 || s.pending || s.encoding || !s.picker.is_empty() || s.lookup || clock() < s.retry { return }
@@ -67,13 +75,15 @@ fn send_post(mut s: Model) needs { Native } {
         request("editMessageText", "send${s.serial}", ",\"chat_id\":${s.active},\"message_id\":${s.editing},\"input_message_content\":$payload")
         return
     }
-    s.notice = "Sending…"
-    request("sendMessage", "send${s.serial}", ",\"chat_id\":${s.active}$reply,\"input_message_content\":$payload")
+    let options = if s.send_at > 0 { ",\"options\":{\"@type\":\"messageSendOptions\",\"scheduling_state\":{\"@type\":\"messageSchedulingStateSendAtDate\",\"send_date\":${s.send_at}}}" } else { "" }
+    s.notice = if s.send_at > 0 { "Scheduling…" } else { "Sending…" }
+    request("sendMessage", "send${s.serial}", ",\"chat_id\":${s.active}$reply$options,\"input_message_content\":$payload")
 }
 fn downloaded(mut s: Model, f: std.json.Cursor) needs { Native } {
     let id = num(f, "id")
     let p = path(f)
     if id == 0 || p.is_empty() { return }
+    sponsor_file(mut s, id, p)
     for i in 0..s.chats.len() { if s.chats[i].avatar == id { s.chats[i].path = p.clone() } }
     for i in 0..s.posts.len() { if s.posts[i].file == id { s.posts[i].path = p.clone() } }
     for i in 0..s.people.len() { if s.people[i].photo == id { s.people[i].path = p.clone() } }
@@ -96,6 +106,7 @@ fn update_chat(mut s: Model, c: std.json.Cursor, t: str) needs { Native } {
         if i == s.chats.len() { s.chats.push(Chat { id: id }) }
         s.chats[i].name = field(row, "title")
         s.chats[i].folded = lower(s.chats[i].name)
+        s.chats[i].ttl = num(row, "message_auto_delete_time")
         s.chats[i].marked = flag(row, "is_marked_as_unread")
         s.chats[i].unread = num(row, "unread_count")
         s.chats[i].seen = num(row, "last_read_outbox_message_id")
@@ -111,6 +122,7 @@ fn update_chat(mut s: Model, c: std.json.Cursor, t: str) needs { Native } {
     }
     let i = chat_index(s, num(c, "chat_id"))
     if i == s.chats.len() { return }
+    if t == "updateChatMessageAutoDeleteTime" { s.chats[i].ttl = num(c, "message_auto_delete_time"); return }
     if t == "updateChatPosition" {
         if (try c.field("position")) is .Ok(p) { position(mut s.chats[i], p) }
     } else if t == "updateChatLastMessage" || t == "updateChatDraftMessage" {
@@ -129,6 +141,8 @@ fn received(mut s: Model, raw: str) needs { Native } {
     let c = std.json.Cursor.new(data)
     let t = tag(c)
     let extra = field(c, "@extra")
+    if t == "updateAccentColors" { sponsor_palette(mut s, c); return }
+    if extra.starts_with("sponsor") { sponsor_response(mut s, c, t, extra); return }
     if extra == "forward" {
         s.notice = "Could not forward this message."
         if t == "messages" {
@@ -159,6 +173,16 @@ fn received(mut s: Model, raw: str) needs { Native } {
         return
     }
     if t == "animations" || t == "stickers" || t == "stickerSet" { gallery_response(mut s, c); return }
+    if extra.starts_with("queue") {
+        if extra != "queue${s.sponsor_epoch}" { return }
+        if t != "messages" { s.notice = "Could not load scheduled messages."; return }
+        show_queue(mut s, c)
+        return
+    }
+    if extra.starts_with("ttl") {
+        if extra == "ttl${s.active}" { s.notice = if t == "ok" { "Auto-delete updated." } else { "Telegram did not allow changing auto-delete in this chat." } }
+        return
+    }
     if extra == "folder" && t != "error" { s.notice = "Folder updated."; return }
     if t == "userFullInfo" && extra == "profile${s.profile}" { profile_update(mut s, c); return }
     if t == "user" && extra == "person${s.profile}" {
@@ -203,10 +227,12 @@ fn received(mut s: Model, raw: str) needs { Native } {
             clear_media(mut s)
             s.reply = 0
             s.scroll = 0
-            s.notice = ""
+            s.notice = if s.send_at > 0 { "Message scheduled." } else { "" }
+            s.scheduling = false
             if !s.term.is_empty() { s.term = ""; s.search = false; reset_history(mut s) }
-            merge(mut s, c)
+            if s.send_at == 0 { merge(mut s, c) }
         }
+        s.send_at = 0
         s.sending = ""
     }
     if t == "error" {
@@ -239,6 +265,7 @@ fn received(mut s: Model, raw: str) needs { Native } {
     if t == "updateUser" {
         let .Ok(u) = try c.field("user") else { return }
         update_person(mut s, u)
+        if s.active != 0 && s.chats[s.selected].user == num(u, "id") { request_sponsors(mut s) }
     } else if t == "updateNewChat" || t.starts_with("updateChat") { update_chat(mut s, c, t) }
     else if t == "updateFile" { if (try c.field("file")) is .Ok(f) { downloaded(mut s, f) } }
     else if t == "file" { downloaded(mut s, c) }
@@ -254,6 +281,8 @@ fn received(mut s: Model, raw: str) needs { Native } {
         if t == "foundChatMessages" { oldest = num(c, "next_from_message_id") }
         s.more = oldest != 0 && oldest != s.cursor
         s.cursor = oldest
+        // TDLib may initially return only the cached last message.
+        if t == "messages" && s.more && s.posts.len() < 24 && clock() >= s.retry { page(mut s) }
     } else if t == "updateNewMessage" || t == "updateMessageSendSucceeded" || t == "updateMessageSendFailed" {
         let .Ok(m) = try c.field("message") else { return }
         if s.active != num(m, "chat_id") || !s.term.is_empty() { return }
@@ -275,4 +304,22 @@ fn received(mut s: Model, raw: str) needs { Native } {
             }
         }
     }
+}
+
+fn show_queue(mut s: Model, c: std.json.Cursor) needs { Native } {
+    let .Ok(entries) = try c.field("messages") else { return }
+    let rows = entries
+    let list = ""
+    loop {
+        let .Some(m) = rows.next_elem() ?? .None else { break }
+        let .Ok(schedule) = try m.field("scheduling_state") else { continue }
+        let date = num(schedule, "send_date")
+        let when = if date > 0 { stamp(date) } else { "Pending" }
+        let post = Post {}
+        if (try m.field("content")) is .Ok(v) { content(mut post, v) }
+        let summary = post.body.replace("\r", " ").replace("\n", " ").replace("&", "&&")
+        list = "$list$when   ·   $summary\n"
+    }
+    if list.is_empty() { s.notice = "No scheduled messages. Write a draft, then choose Schedule."; return }
+    if sys(26, 0, "") == 1 { let _ = sys(39, 0, list) }
 }

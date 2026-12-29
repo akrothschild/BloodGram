@@ -47,6 +47,7 @@ fn folders(mut s: Model, c: std.json.Cursor) {
         if id == s.filter { found = true }
         s.folders.push(Folder { id: id, name: field(t, "text") })
     }
+    if s.folder_start >= s.folders.len() { s.folder_start = 0 }
     if s.filter > 0 && !found { s.filter = 0; s.dirty = true }
 }
 fn user_index(s: Model, id: i64) -> u64 {
@@ -106,15 +107,17 @@ fn chat_controls(mut s: Model, id: i64) needs { Native } {
         else if !s.rows.is_empty() { select_chat(mut s, s.rows[0]) }
     } else if id >= 32 && id <= 34 { choose(mut s, 32 - id) }
     else if id == 35 {
-        let pick = sys(39, 0, "All chats${folder_names(s)}")
-        if pick == 1 { choose(mut s, 0) }
-        else if pick > 1 && (pick - 2).to_u64() < s.folders.len() {
-            let mode = s.folders[(pick - 2).to_u64()].id
-            choose(mut s, mode)
-        }
+        s.naming = true
+        s.picks = []
+        s.details = false
+        s.search = false
+        s.forwarding = 0
+        s.notice = ""
+        set(1, "")
+        choose(mut s, 0)
     } else if id == 36 && s.active != 0 {
         let pick = sys(39, 0, "Create folder with this chat…${folder_names(s)}")
-        if pick == 1 { s.naming = true; s.search = false; set(1, "") }
+        if pick == 1 { chat_controls(mut s, 35); s.picks.push(s.active) }
         else if pick > 1 && (pick - 2).to_u64() < s.folders.len() {
             let folder = s.folders[(pick - 2).to_u64()].id
             request("addChatToList", "folder", ",\"chat_id\":${s.active},\"chat_list\":{\"@type\":\"chatListFolder\",\"chat_folder_id\":$folder}")
@@ -122,7 +125,14 @@ fn chat_controls(mut s: Model, id: i64) needs { Native } {
     } else if id == 37 && s.naming {
         let name = input(1).trim()
         if name.is_empty() { s.notice = "Enter a folder name."; return }
-        request("createChatFolder", "folder", ",\"folder\":{\"@type\":\"chatFolder\",\"name\":{\"@type\":\"chatFolderName\",\"text\":{\"@type\":\"formattedText\",\"text\":${std.json.encode(name)}}},\"color_id\":-1,\"included_chat_ids\":[${s.active}]}")
+        if s.picks.is_empty() { s.notice = "Select at least one chat."; return }
+        let ids = ""
+        for chat in s.picks {
+            if !ids.is_empty() { ids = "$ids," }
+            ids = "$ids$chat"
+        }
+        request("createChatFolder", "folder", ",\"folder\":{\"@type\":\"chatFolder\",\"name\":{\"@type\":\"chatFolderName\",\"text\":{\"@type\":\"formattedText\",\"text\":${std.json.encode(name)}}},\"color_id\":-1,\"included_chat_ids\":[$ids]}")
+        s.picks = []
         s.naming = false
         set(1, "")
     } else if id == 38 && s.profile != 0 && !s.pending {
@@ -190,4 +200,36 @@ fn pick_reaction(mut s: Model, id: i64) needs { Native } {
     let chosen = false
     for v in s.posts[i].reactions { if v.emoji == emoji { chosen = v.chosen } }
     apply_reaction(s, s.posts[i], emoji, "", chosen)
+}
+
+fn toggle_pick(mut s: Model, index: u64) {
+    if index >= s.chats.len() { return }
+    let chat = s.chats[index].id
+    for i in 0..s.picks.len() {
+        if s.picks[i] == chat {
+            if (try s.picks.remove(i)) is .Err(_) { return }
+            return
+        }
+    }
+    s.picks.push(chat)
+}
+fn folder_drop(s: Model, event: i64) needs { Native } {
+    let source = ((event - 50000000) / 32).to_u64()
+    let target = ((event - 50000000) % 32).to_u64()
+    if source >= s.chats.len() || target >= s.folders.len() { return }
+    let folder = s.folders[target].id
+    if rank(s.chats[source], folder) > 0 { return }
+    request("addChatToList", "folder", ",\"chat_id\":${s.chats[source].id},\"chat_list\":{\"@type\":\"chatListFolder\",\"chat_folder_id\":$folder}")
+}
+fn auto_delete(s: Model) needs { Native } {
+    let current = duration_label(s.chats[s.selected].ttl)
+    let choice = sys(39, 0, "Auto-delete · $current\nOff\n1 day\n3 days\n1 week\n2 weeks\n30 days\n90 days\n180 days\n365 days")
+    let days: Vec<i64> = [0, 1, 3, 7, 14, 30, 90, 180, 365]
+    if choice < 2 || choice > 10 { return }
+    let ttl = days[(choice - 2).to_u64()] * 86400
+    if ttl == s.chats[s.selected].ttl { return }
+    let confirm = if ttl == 0 { "Turn off auto-delete for everyone" } else { "Delete new messages for everyone after ${duration_label(ttl)}" }
+    if sys(39, 0, "$confirm\nCancel") == 1 {
+        request("setChatMessageAutoDeleteTime", "ttl${s.active}", ",\"chat_id\":${s.active},\"message_auto_delete_time\":$ttl")
+    }
 }
