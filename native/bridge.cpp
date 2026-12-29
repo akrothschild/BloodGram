@@ -125,7 +125,7 @@ static bool parameters(string* testPacket=nullptr){
  string dir=utf(home.generic_wstring());
  auto data=R"({"@type":"setTdlibParameters","@extra":"setup","database_directory":")"+dir+
  R"(/db","files_directory":")"+dir+R"(/files","database_encryption_key":")"+key+
- R"(","use_file_database":true,"use_chat_info_database":true,"use_message_database":true,"system_language_code":"en","device_model":"Windows PC","system_version":"Windows x64","application_version":"BloodGram 0.4.0",)"+cfg+"}";
+ R"(","use_file_database":true,"use_chat_info_database":true,"use_message_database":true,"system_language_code":"en","device_model":"Windows PC","system_version":"Windows x64","application_version":"BloodGram 0.5.0",)"+cfg+"}";
  if(testPacket)*testPacket=data;else sendJson(clientId,data.c_str());wipe(key);wipe(cfg);wipe(data);return true;
 }
 static bool vaultTest(){

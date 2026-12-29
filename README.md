@@ -1,4 +1,4 @@
-# BloodGram 0.4.0 for Windows x64
+# BloodGram 0.5.0 for Windows x64
 
 [![Built with Blood](https://img.shields.io/badge/Built_with-Blood-cf1020)](https://blood-lang.org/) ![Windows x64](https://img.shields.io/badge/Windows-x64-2563eb) ![Electron free](https://img.shields.io/badge/Electron-free-238636)
 
@@ -23,13 +23,13 @@ The release executable is in **release-media/BloodGram.exe**. Close the older di
 1. Open BloodGram. Use **Get API credentials** to open [Telegram's app registration page](https://my.telegram.org/apps) in your browser. [Telegram's instructions](https://core.telegram.org/api/obtaining_api_id) describe the application registration process.
 2. Enter your own API ID and hash in BloodGram and choose **Save and connect**. Enter authentication information only in the app or on Telegram's own site. Keep your login codes, QR images, app hash, session files and passwords private.
 3. On your signed-in phone, open Telegram settings, then Devices, then Link Desktop Device. Scan the live QR code in the app. Alternatively choose **Use phone number** and enter an international number with the country code. Switching away from an active QR code restarts TDLib authorization. Follow any code, email or two-step password prompts.
-4. On subsequent launches choose **Connect to Telegram** to reopen the saved session. Closing the window requests a clean TDLib shutdown and retains your session. **Log out** requires a second click and asks Telegram to end this session.
+4. On subsequent launches choose **Connect to Telegram** to reopen the saved session. Closing the window keeps the client running in the Windows notification area. Click the tray icon to restore the window. Right-click it and choose **Quit BloodGram** to disconnect and retain the saved session. If the tray icon cannot be created, closing the window exits. **Log out** requires a second click and asks Telegram to end this session.
 
 If setup fails, restart and choose **Change API settings**. A failed database key unlock stops initialization. The app will not generate a replacement key over an existing database. Keep the same Windows account. Changing application credentials does not switch Telegram accounts.
 
 ## Messaging
 
-- Filter loaded chats with **All**, **Personal** and **Unread**. Personal includes private bot chats. Search by title within the selected list. Scroll the left pane and choose **Load more** for additional chats. Enter an @username and choose **Open** to look up that public chat. The **Saved Messages** button is at the bottom of the chat list.
+- Use **All** or one of your synced Telegram folders. BloodGram preserves their names and order. Search by title within the selected list. Scroll the left pane and choose **Load more** for additional chats. Enter an @username and choose **Open** to look up that public chat. The **Saved Messages** button is at the bottom of the chat list.
 - Select a conversation to load history. If Telegram initially returns just the latest cached message, BloodGram requests older messages automatically. Viewing the latest messages in a foreground chat can mark messages read. Scroll upward for older pages. **Search** queries the selected conversation. **Info** or **Profile** opens the side panel. Click a sender name to inspect their profile in a group.
 - Use **Enter** in the message field or **Send** to send. **+** lets you attach a document, GIF, round video or sticker, or start a camera recording. **Reply** attaches a reference. **Clear** or Escape cancels an attachment, reply or edit. **Save** on supported incoming files opens a save dialog after download.
 - Write a draft or attach media and choose **Schedule** beside Send. Enter a future date and time in your computer's local time zone using `YYYY-MM-DD HH:MM`, then confirm. Telegram handles delivery. Choose **Schedule** with an empty composer to see pending messages. The list is read-only.
@@ -42,7 +42,9 @@ BloodGram requests [Telegram sponsored messages](https://core.telegram.org/api/s
 
 ## Folders, reactions, media and calls
 
-- Choose **+** beside Unread, enter a folder name, select one or more chats, then choose **Create**. Click a folder tab to filter chats. Use **›** for more folders. Drag a chat onto a folder tab to add it, or open the chat header and choose **Add chat to folder**. These changes sync through Telegram. Folder deletion, removal and rule editing are outside this build.
+- Choose **+** in the folder row, enter a folder name, select one or more chats, then choose **Create**. Click a folder tab to filter chats. Use **›** for more folders. Drag a chat onto a folder tab to add it, or open the chat header and choose **Add chat to folder**. These changes sync through Telegram. Right-click a folder tab and choose **Delete folder** to remove it across devices after confirmation. Chats and memberships are preserved.
+- Click a profile photo or **Photos** to browse the available history with the mouse wheel or Prev and Next. Group and channel photos come from visible photo-change messages. Custom emoji statuses appear beside names, with a star fallback for Premium users.
+- Click a ringed chat avatar for active stories, or **Stories** in a profile to see active and profile stories. A pink ring indicates unread stories. Telegram can show the poster that you viewed a story. Use the mouse wheel or Prev and Next to change stories, Replay for video, and Escape to close. Live streams, interactive overlays and posting stories are not supported.
 - Choose **♡ +** under a message for standard reactions available through Telegram. Click a reaction chip to add or remove your own reaction. The client shows the first nine reaction types per message. Custom emoji counts use a placeholder. Paid reactions cannot be purchased.
 - Choose **GIF** for saved GIFs or **Stickers** for recent, favorite and installed stickers. Select a tile, then press **Send**. Visible photos, stickers, GIFs, round videos and videos up to 60 seconds download automatically. Up to five visible animations or short videos loop silently. Click a video for sound or use **Play voice message** to listen and click again to stop.
 - Right-click a message, choose **Forward**, click a destination in the chat list and confirm the recipient. Escape cancels the selection. Telegram can reject protected content. Forwarded channel photos display inline.
@@ -57,7 +59,7 @@ The Windows LocalAppData known folder contains a BloodGram directory. The app st
 
 ## Verification and limits
 
-Development checks used offline fixtures. Live sponsored content, scheduled delivery, auto-delete changes, Telegram folder changes, reaction permissions, camera recording, microphone capture and live voice calls require separate verification. Unofficial-client account risk remains. Start with the chat list and use Saved Messages for a first private send.
+Development checks used offline fixtures. Live story views, custom emoji, folder deletion, tray behavior, sponsored content, scheduled delivery, auto-delete changes, Telegram folder changes, reaction permissions, camera recording, microphone capture and live voice calls require separate verification. Unofficial-client account risk remains. Start with the chat list and use Saved Messages for a first private send.
 
 The client targets personal messaging. Video calls, group calls, screen sharing, new account registration, purchase challenges, advanced channel administration and archive views are unsupported. Some media and service events appear as text labels. Unsupported authorization states are shown explicitly. This build is for local evaluation. Review Telegram's API terms, branding, data handling and all distribution licenses before sharing it.
 

@@ -84,6 +84,7 @@ fn downloaded(mut s: Model, f: std.json.Cursor) needs { Native } {
     let p = path(f)
     if id == 0 || p.is_empty() { return }
     sponsor_file(mut s, id, p)
+    for i in 0..s.badges.len() { if s.badges[i].file == id { s.badges[i].path = p.clone() } }
     for i in 0..s.chats.len() { if s.chats[i].avatar == id { s.chats[i].path = p.clone() } }
     for i in 0..s.posts.len() { if s.posts[i].file == id { s.posts[i].path = p.clone() } }
     for i in 0..s.people.len() { if s.people[i].photo == id { s.people[i].path = p.clone() } }
@@ -141,6 +142,19 @@ fn received(mut s: Model, raw: str) needs { Native } {
     let c = std.json.Cursor.new(data)
     let t = tag(c)
     let extra = field(c, "@extra")
+    if extra.starts_with("viewer") {
+        if extra == "viewer${s.revision}" && !s.viewer.mode.is_empty() { viewer_packet(mut s, c, t) }
+        return
+    }
+    if extra == "storyState" || extra == "activeStories" { return }
+    if t == "updateChatActiveStories" { story_state(mut s, c); return }
+    if t == "updateStoryDeleted" && num(c, "story_poster_chat_id") == s.viewer.owner && (s.viewer.mode == "stories" || s.viewer.mode == "saved") {
+        for item in s.viewer.items {
+            if item.id == num(c, "story_id") { dismiss_viewer(mut s); return }
+        }
+        return
+    }
+    if extra.starts_with("badge") { badge_packet(mut s, c, extra); return }
     if t == "updateAccentColors" { sponsor_palette(mut s, c); return }
     if extra.starts_with("sponsor") { sponsor_response(mut s, c, t, extra); return }
     if extra == "forward" {

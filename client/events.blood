@@ -10,6 +10,24 @@ fn expire(mut s: Model, now: i64) needs { Native } {
 }
 fn handle(mut s: Model, id: i64) needs { Native } {
     if id < 10 { return }
+    if id == 96 {
+        s.play = 0
+        if s.recording { media_actions(mut s, 67) }
+        if s.sponsor_video != 0 { close_sponsor_video(mut s) }
+        if !s.viewer.mode.is_empty() { dismiss_viewer(mut s) }
+        let _ = sys(51, 0, "")
+        let _ = sys(76, 0, "")
+        return
+    }
+    if s.stage == "Ready" && !s.viewer.mode.is_empty() && (id < 70 || id > 73) {
+        viewer_action(mut s, id)
+        return
+    }
+    if s.stage == "Ready" && id >= 60000000 {
+        let row = (id - 60000000).to_u64()
+        if row < s.chats.len() { let chat = s.chats[row].id; start_viewer(mut s, "stories", chat) }
+        return
+    }
     if s.sponsor_video != 0 && id == 90 { close_sponsor_video(mut s); return }
     if s.stage == "Ready" && s.scheduling && (id < 70 || id > 73) {
         if id == 90 && !s.pending { s.scheduling = false; s.notice = ""; set(1, "") }
@@ -70,13 +88,24 @@ fn handle(mut s: Model, id: i64) needs { Native } {
         if id >= 1000 && id < 1000000 { toggle_pick(mut s, (id - 1000).to_u64()); s.notice = ""; return }
         if id != 37 && id != 91 && id != 92 && id != 93 && id != 21 { return }
     }
+    if id >= 600 && id < 632 { remove_folder(s, (id - 600).to_u64()); return }
+    if id == 46 && s.details {
+        let chat = if s.profile > 0 { s.profile } else { s.active }
+        start_viewer(mut s, if s.profile > 0 { "photos" } else { "group" }, chat)
+        return
+    }
+    if id == 47 && s.details {
+        let chat = if s.profile > 0 { s.profile } else { s.active }
+        start_viewer(mut s, "stories", chat)
+        return
+    }
     if id >= 500 && id < 532 {
         let j = (id - 500).to_u64()
         if j < s.folders.len() { let mode = s.folders[j].id; choose(mut s, mode) }
         return
     }
     if id == 45 {
-        s.folder_start = if s.folder_start + 3 < s.folders.len() { s.folder_start + 3 } else { 0 }
+        s.folder_start = if s.folder_start + 5 < s.folders.len() { s.folder_start + 5 } else { 0 }
         return
     }
     if id == 44 && s.active != 0 { auto_delete(s); return }
@@ -212,14 +241,14 @@ fn run() -> u8 needs { Native } {
         }
         if !s.voice.phase.is_empty() { voice_tick(mut s) }
         if s.encoding { media_tick(mut s) }
-        if changed {
+        if changed && sys(77, 0, "") == 1 {
             let _ = draw(mut s)
             if s.stage == "Ready" && s.active != 0 && sys(26, 0, "") == 1 { sponsor_views(mut s) }
             if id == 25 && s.search { let _ = sys(20, 1, "") }
             else if (id == 35 || id == 36) && s.naming || id == 42 && s.scheduling { let _ = sys(20, 1, "") }
             else if id >= 1000 && id < 10000000 || id == 29 { let _ = sys(20, 0, "") }
         }
-        if s.stage == "Ready" && s.active != 0 && !s.naming && s.scroll == 0 && s.sponsor_depth == 0 && s.sponsor_video == 0 && s.term.is_empty() && s.picker.is_empty() && !s.recording && !s.posts.is_empty() && sys(26, 0, "") == 1 {
+        if s.stage == "Ready" && s.active != 0 && !s.naming && s.viewer.mode.is_empty() && s.scroll == 0 && s.sponsor_depth == 0 && s.sponsor_video == 0 && s.term.is_empty() && s.picker.is_empty() && !s.recording && !s.posts.is_empty() && sys(26, 0, "") == 1 {
             let latest = s.posts[0].id
             if latest != s.viewed && latest > 0 {
                 s.viewed = latest
@@ -227,6 +256,7 @@ fn run() -> u8 needs { Native } {
             }
         }
     }
+    if !s.viewer.mode.is_empty() { dismiss_viewer(mut s) }
     let _ = sys(29, 0, "")
     if !s.voice.phase.is_empty() { hangup(mut s) }
     let _ = sys(54, 0, "")

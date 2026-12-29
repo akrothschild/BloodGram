@@ -95,6 +95,7 @@ fn verify_ui() needs { Native } {
     assert s.posts.len() == 2
     verify_features(mut s)
     verify_updates()
+    verify_viewer()
     received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateClosed"}}"#)
     assert s.chats.is_empty() && s.posts.is_empty() && s.stage == "saved"
     let _ = sys(21, 0, "")
@@ -103,13 +104,10 @@ fn verify_ui() needs { Native } {
 fn verify_features(mut s: Model) needs { Native } {
     received(mut s, r#"{"@type":"updateChatFolders","chat_folders":[{"id":8,"name":{"text":{"text":"Work"}}}]}"#)
     received(mut s, r#"{"@type":"updateNewChat","chat":{"id":12,"title":"Alex","type":{"@type":"chatTypePrivate","user_id":12},"positions":[{"list":{"@type":"chatListMain"},"order":"123456789000"},{"list":{"@type":"chatListFolder","chat_folder_id":8},"order":"6000"}]}}"#)
-    handle(mut s, 33)
+    handle(mut s, 32)
     arrange(mut s)
-    assert s.rows.len() == 1 && s.chats[s.rows[0]].user == 12
-    handle(mut s, 34)
-    arrange(mut s)
-    assert s.rows.len() == 1 && s.chats[s.rows[0]].unread == 7
-    choose(mut s, 8)
+    assert s.rows.len() == 2
+    handle(mut s, 500)
     arrange(mut s)
     assert folder_title(s) == "Work" && s.rows.len() == 1
     assert result().contains("chatListFolder")
@@ -309,5 +307,61 @@ fn verify_updates() needs { Native } {
     assert s.notice.contains("No scheduled messages")
     received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":-101,"id":100,"scheduling_state":{"@type":"messageSchedulingStateSendAtDate"}}}"#)
     assert s.posts.is_empty()
+}
+
+fn verify_viewer() needs { Native } {
+    let s = Model { stage: "Ready", connection: "Offline" }
+    received(mut s, r#"{"@type":"updateChatFolders","chat_folders":[{"id":8,"name":{"text":{"text":"Travel"}}},{"id":11,"name":{"text":{"text":"Study"}}}]}"#)
+    received(mut s, r#"{"@type":"updateNewChat","chat":{"id":12,"title":"Alex","type":{"@type":"chatTypePrivate","user_id":12},"positions":[{"list":{"@type":"chatListMain"},"order":"9000"}]}}"#)
+    received(mut s, r#"{"@type":"updateUser","user":{"id":12,"first_name":"Alex","is_premium":true,"emoji_status":{"type":{"@type":"emojiStatusTypeCustomEmoji","custom_emoji_id":"6712345678991234567"}}}}"#)
+    received(mut s, r#"{"@type":"updateChatActiveStories","active_stories":{"chat_id":12,"max_read_story_id":10,"stories":[{"story_id":9},{"story_id":17}]}}"#)
+    assert s.folders.len() == 2 && s.chats[0].stories == 2
+    select_chat(mut s, 0)
+    show_person(mut s, 12)
+    let _ = draw(mut s)
+    assert result().contains("getCustomEmojiStickers") && s.badges.len() == 1
+    received(mut s, r#"{"@type":"stickers","@extra":"badge6712345678991234567","stickers":[{"sticker":{"id":71,"local":{"is_downloading_completed":true,"path":"../.tools/sample.tgs"}}}]}"#)
+    assert s.badges[0].file == 71
+    let _ = draw(mut s)
+    let _ = sys(33, 180, "")
+    let _ = draw(mut s)
+    assert sys(31, 0, "../.tools/identity.png") == 1
+    handle(mut s, 46)
+    assert result().contains("getUserProfilePhotos")
+    received(mut s, r#"{"@type":"chatPhotos","@extra":"viewer1","total_count":3,"photos":[{"sizes":[{"photo":{"id":1}},{"photo":{"id":2,"local":{"is_downloading_completed":true,"path":"../.tools/photo.jpg"}}}]},{"sizes":[{"photo":{"id":3}}]}]}"#)
+    assert s.viewer.items.len() == 2 && s.viewer.items[0].file == 2 && s.viewer.next == 2
+    let _ = draw(mut s)
+    assert sys(31, 0, "../.tools/portrait.png") == 1
+    handle(mut s, 50)
+    assert s.viewer.at == 1 && result().contains("downloadFile")
+    received(mut s, r#"{"@type":"file","@extra":"viewer3","id":3,"local":{"is_downloading_completed":true,"path":"../.tools/photo.jpg"}}"#)
+    handle(mut s, 50)
+    assert result().contains("\"offset\":2")
+    handle(mut s, 90)
+    received(mut s, r#"{"@type":"chatPhotos","@extra":"viewer3","total_count":1,"photos":[{}]}"#)
+    assert s.viewer.items.is_empty()
+    handle(mut s, 60000000)
+    assert result().contains("getChatActiveStories")
+    received(mut s, r#"{"@type":"chatActiveStories","@extra":"viewer5","chat_id":12,"max_read_story_id":10,"stories":[{"story_id":9},{"story_id":17}]}"#)
+    assert s.viewer.at == 1 && result().contains("\"story_id\":17")
+    received(mut s, r#"{"@type":"story","@extra":"viewer6","id":17,"poster_chat_id":12,"content":{"@type":"storyContentPhoto","photo":{"sizes":[{"photo":{"id":5,"local":{"is_downloading_completed":true,"path":"../.tools/photo.jpg"}}}]}},"caption":{"text":"An offline story"}}"#)
+    let _ = draw(mut s)
+    assert s.viewer.items[1].body == "An offline story" && s.viewer.opened == 0
+    assert sys(31, 0, "../.tools/story.png") == 1
+    handle(mut s, 49)
+    assert result().contains("\"story_id\":9")
+    received(mut s, r#"{"@type":"story","@extra":"viewer8","id":9,"poster_chat_id":12,"content":{"@type":"storyContentVideo","video":{"video":{"id":6,"local":{"is_downloading_completed":true,"path":"../.tools/sample.mp4"}}}}}"#)
+    assert s.viewer.items[0].clip == 8
+    assert sys(50, 8, s.viewer.items[0].path) == 1
+    let _ = sys(33, 360, "")
+    let _ = draw(mut s)
+    assert sys(31, 0, "../.tools/story-video.png") == 1
+    s.viewer.opened = 9
+    handle(mut s, 96)
+    assert s.viewer.mode.is_empty() && result().contains("closeStory")
+    handle(mut s, 501)
+    assert s.filter == 11
+    received(mut s, r#"{"@type":"updateChatFolders","chat_folders":[{"id":8,"name":{"text":{"text":"Travel"}}}]}"#)
+    assert s.filter == 0 && s.folders.len() == 1
 }
 

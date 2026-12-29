@@ -1,0 +1,203 @@
+namespace client
+
+pub struct Viewer {
+    mode: str = ""
+    owner: i64 = 0
+    items: Vec<Post> = []
+    at: u64 = 0
+    next: i64 = 0
+    opened: i64 = 0
+    shown: i64 = 0
+    playing: bool = false
+    loading: bool = false
+    error: str = ""
+}
+
+fn end_item(mut s: Model) needs { Native } {
+    if s.viewer.opened != 0 {
+        request("closeStory", "storyState", ",\"story_poster_chat_id\":${s.viewer.owner},\"story_id\":${s.viewer.opened}")
+        s.viewer.opened = 0
+    }
+    let _ = sys(51, 0, "")
+    let _ = paint(14, 0, 0, 0, 0, 0, 0, 0, "")
+    s.viewer.playing = false
+    s.viewer.shown = 0
+}
+fn dismiss_viewer(mut s: Model) needs { Native } {
+    end_item(mut s)
+    s.viewer = Viewer {}
+    s.revision = s.revision + 1
+}
+fn viewer_page(mut s: Model) needs { Native } {
+    s.viewer.loading = true
+    let who = s.viewer.owner
+    let cursor = s.viewer.next
+    let key = "viewer${s.revision}"
+    if s.viewer.mode == "photos" {
+        request("getUserProfilePhotos", key, ",\"user_id\":$who,\"offset\":$cursor,\"limit\":30")
+    } else if s.viewer.mode == "group" {
+        request("searchChatMessages", key, ",\"chat_id\":$who,\"query\":\"\",\"from_message_id\":$cursor,\"limit\":30,\"filter\":{\"@type\":\"searchMessagesFilterChatPhoto\"}")
+    } else if s.viewer.mode == "saved" {
+        request("getChatPostedToChatPageStories", key, ",\"chat_id\":$who,\"from_story_id\":$cursor,\"limit\":30")
+    } else { request("getChatActiveStories", key, ",\"chat_id\":$who") }
+}
+fn start_viewer(mut s: Model, mode: str, owner: i64) needs { Native } {
+    if owner == 0 || s.recording || s.encoding || s.scheduling || s.naming { return }
+    dismiss_viewer(mut s)
+    s.play = 0
+    s.viewer = Viewer { mode: mode.clone(), owner: owner }
+    viewer_page(mut s)
+}
+fn viewer_select(mut s: Model, at: u64) needs { Native } {
+    if at >= s.viewer.items.len() { return }
+    end_item(mut s)
+    s.revision = s.revision + 1
+    s.viewer.at = at
+    s.viewer.error = ""
+    s.viewer.loading = false
+    let item = s.viewer.items[at].clone()
+    if item.file > 0 {
+        if item.path.is_empty() {
+            request("downloadFile", "viewer${s.revision}", ",\"file_id\":${item.file},\"priority\":16,\"synchronous\":true")
+            s.viewer.loading = true
+        }
+    } else if s.viewer.mode == "stories" {
+        s.viewer.loading = true
+        request("getStory", "viewer${s.revision}", ",\"story_poster_chat_id\":${s.viewer.owner},\"story_id\":${item.id},\"only_local\":false")
+    } else { s.viewer.error = "Media unavailable." }
+}
+fn viewer_action(mut s: Model, id: i64) needs { Native } {
+    let at = s.viewer.at
+    if id == 90 || id == 48 { dismiss_viewer(mut s); return }
+    if id == 52 {
+        let owner = s.viewer.owner
+        start_viewer(mut s, if s.viewer.mode == "saved" { "stories" } else { "saved" }, owner)
+        return
+    }
+    if id == 49 || id == 94 {
+        if at > 0 { viewer_select(mut s, at - 1) }
+    } else if id == 50 || id == 95 {
+        if at + 1 < s.viewer.items.len() { viewer_select(mut s, at + 1) }
+        else if !s.viewer.loading && s.viewer.next != 0 { viewer_page(mut s) }
+    } else if id == 51 && at < s.viewer.items.len() {
+        let _ = sys(51, 0, "")
+        s.viewer.playing = false
+    }
+}
+fn photo_item(v: std.json.Cursor) -> Post needs { Native } {
+    let item = Post { clip: 4, stamp: stamp(num(v, "added_date")) }
+    let .Ok(entries) = try v.field("sizes") else { return item }
+    let rows = entries
+    let best = 0i64
+    loop {
+        let .Some(size) = rows.next_elem() ?? .None else { break }
+        let .Ok(f) = try size.field("photo") else { continue }
+        let area = num(size, "width") * num(size, "height")
+        if area >= best && num(f, "id") > 0 {
+            best = area
+            item.file = num(f, "id")
+            item.path = path(f)
+        }
+    }
+    move item
+}
+fn story_item(row: std.json.Cursor) -> Post needs { Native } {
+    let item = Post {}
+    if (try row.field("content")) is .Ok(v) {
+        if (try v.field("photo")) is .Ok(photo) { item = photo_item(photo) }
+        if (try v.field("video")) is .Ok(video) {
+            if (try video.field("video")) is .Ok(f) {
+                item.clip = 8
+                item.file = num(f, "id")
+                item.path = path(f)
+            }
+        }
+    }
+    item.id = num(row, "id")
+    item.stamp = stamp(num(row, "date"))
+    if (try row.field("caption")) is .Ok(caption) { item.body = field(caption, "text") }
+    move item
+}
+fn viewer_packet(mut s: Model, c: std.json.Cursor, t: str) needs { Native } {
+    s.viewer.loading = false
+    let at = s.viewer.at
+    if t == "error" { s.viewer.error = "Telegram could not load this item."; return }
+    if t == "file" {
+        if at < s.viewer.items.len() && s.viewer.items[at].file == num(c, "id") {
+            s.viewer.items[at].path = path(c)
+            if s.viewer.items[at].path.is_empty() { s.viewer.error = "Download unavailable." }
+        }
+        return
+    }
+    if t == "story" {
+        if at >= s.viewer.items.len() || num(c, "id") != s.viewer.items[at].id || num(c, "poster_chat_id") != s.viewer.owner { return }
+        s.viewer.items[at] = story_item(c)
+        if s.viewer.items[at].file == 0 { s.viewer.error = "This story format is unavailable."; return }
+        viewer_select(mut s, at)
+        return
+    }
+    let key = if t == "chatPhotos" { "photos" } else if t == "foundChatMessages" { "messages" } else { "stories" }
+    let .Ok(entries) = try c.field(key) else { s.viewer.error = "Media unavailable."; return }
+    let rows = entries
+    let before = s.viewer.items.len()
+    let target = before
+    let unread = false
+    let count = 0i64
+    loop {
+        let .Some(row) = rows.next_elem() ?? .None else { break }
+        count = count + 1
+        if t == "chatActiveStories" {
+            let id = num(row, "story_id")
+            if id == 0 || flag(row, "is_live") { continue }
+            if !unread && id > num(c, "max_read_story_id") { target = s.viewer.items.len(); unread = true }
+            s.viewer.items.push(Post { id: id })
+        } else if t == "stories" {
+            let duplicate = for item in s.viewer.items { if item.id == num(row, "id") { break true } } else { false }
+            if !duplicate { s.viewer.items.push(story_item(row)) }
+        }
+        else if t == "chatPhotos" { s.viewer.items.push(photo_item(row)) }
+        else if (try row.field("content")) is .Ok(v) {
+            if (try v.field("photo")) is .Ok(photo) { s.viewer.items.push(photo_item(photo)) }
+        }
+    }
+    let offset = s.viewer.next + count
+    s.viewer.next = 0
+    if t == "chatPhotos" && offset < num(c, "total_count") && count > 0 { s.viewer.next = offset }
+    if t == "foundChatMessages" { s.viewer.next = num(c, "next_from_message_id") }
+    if t == "stories" && s.viewer.items.len() > before && s.viewer.items.len().to_i64() < num(c, "total_count") {
+        s.viewer.next = s.viewer.items[s.viewer.items.len() - 1].id
+    }
+    if s.viewer.items.len() > before { viewer_select(mut s, target) }
+    else if t == "chatActiveStories" { let owner = s.viewer.owner; start_viewer(mut s, "saved", owner) }
+    else { s.viewer.error = if t == "stories" { "No visible stories." } else { "No more visible photos." } }
+}
+fn story_state(mut s: Model, c: std.json.Cursor) {
+    let .Ok(v) = try c.field("active_stories") else { return }
+    let i = chat_index(s, num(v, "chat_id"))
+    if i >= s.chats.len() { return }
+    let .Ok(entries) = try v.field("stories") else { return }
+    let rows = entries
+    let level = 0i32
+    loop {
+        let .Some(info) = rows.next_elem() ?? .None else { break }
+        if flag(info, "is_live") { continue }
+        level = 1
+        if num(info, "story_id") > num(v, "max_read_story_id") { level = 2; break }
+    }
+    s.chats[i].stories = level
+}
+fn badge_packet(mut s: Model, c: std.json.Cursor, extra: str) needs { Native } {
+    let .Ok(entries) = try c.field("stickers") else { return }
+    let rows = entries
+    let .Some(v) = rows.next_elem() ?? .None else { return }
+    let .Ok(f) = try v.field("sticker") else { return }
+    for i in 0..s.badges.len() {
+        if extra != "badge${s.badges[i].body}" { continue }
+        s.badges[i].clip = 3
+        if (try v.field("format")) is .Ok(fmt) { if tag(fmt) == "stickerFormatWebp" { s.badges[i].clip = 7 } }
+        s.badges[i].file = num(f, "id")
+        s.badges[i].path = path(f)
+        ensure_file(mut s.badges[i])
+        return
+    }
+}

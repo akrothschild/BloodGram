@@ -5,8 +5,6 @@ fn rank(c: Chat, filter: i64) -> i64 {
         for p in c.folders { if p.id == filter { return p.order } }
         return 0
     }
-    if filter == -1 && c.kind != "Private chat" { return 0 }
-    if filter == -2 && !c.marked && c.unread == 0 { return 0 }
     c.order
 }
 fn folder_names(s: Model) -> str {
@@ -58,6 +56,15 @@ fn update_person(mut s: Model, u: std.json.Cursor) {
     let id = num(u, "id")
     let name = "${field(u, "first_name")} ${field(u, "last_name")}"
     let p = Person { id: id, name: name.trim() }
+    p.premium = flag(u, "is_premium")
+    if (try u.field("active_story_state")) is .Ok(stories) {
+        p.stories = if tag(stories) == "activeStoryStateRead" { 1 } else if !tag(stories).is_empty() { 2 } else { 0 }
+    }
+    if (try u.field("emoji_status")) is .Ok(status) {
+        if (try status.field("type")) is .Ok(kind) {
+            p.badge = field(kind, if tag(kind) == "emojiStatusTypeUpgradedGift" { "model_custom_emoji_id" } else { "custom_emoji_id" })
+        }
+    }
     if (try u.field("usernames")) is .Ok(names) {
         p.username = field(names, "editable_username")
         if p.username.is_empty() {
@@ -105,7 +112,7 @@ fn chat_controls(mut s: Model, id: i64) needs { Native } {
     } else if id == 31 {
         if s.query.starts_with("@") { handle(mut s, 30) }
         else if !s.rows.is_empty() { select_chat(mut s, s.rows[0]) }
-    } else if id >= 32 && id <= 34 { choose(mut s, 32 - id) }
+    } else if id == 32 { choose(mut s, 0) }
     else if id == 35 {
         s.naming = true
         s.picks = []
@@ -231,5 +238,14 @@ fn auto_delete(s: Model) needs { Native } {
     let confirm = if ttl == 0 { "Turn off auto-delete for everyone" } else { "Delete new messages for everyone after ${duration_label(ttl)}" }
     if sys(39, 0, "$confirm\nCancel") == 1 {
         request("setChatMessageAutoDeleteTime", "ttl${s.active}", ",\"chat_id\":${s.active},\"message_auto_delete_time\":$ttl")
+    }
+}
+
+fn remove_folder(s: Model, index: u64) needs { Native } {
+    if index >= s.folders.len() { return }
+    let folder = s.folders[index].clone()
+    if folder.id <= 0 { return }
+    if sys(39, 0, "Delete folder…\nCancel") == 1 && sys(78, 0, folder.name) == 1 {
+        request("deleteChatFolder", "folder", ",\"chat_folder_id\":${folder.id},\"leave_chat_ids\":[]")
     }
 }

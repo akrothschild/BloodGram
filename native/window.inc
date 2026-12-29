@@ -7,7 +7,20 @@ static HGDIOBJ original;
 static int W,H,hover,enterId,dragRow;
 static POINT dragOrigin;
 static bool dragging;
-static bool used[3],headless,setting;
+static bool used[3],headless,setting,inTray,trayAdded;
+static const UINT taskbarReady=RegisterWindowMessageW(L"TaskbarCreated");
+static bool trayIcon(DWORD command){
+ if(headless)return false;
+ NOTIFYICONDATAW data{};data.cbSize=sizeof(data);data.hWnd=win;data.uID=1;
+ data.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;data.uCallbackMessage=WM_APP+3;
+ data.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));
+ wcscpy_s(data.szTip,L"BloodGram");
+ return Shell_NotifyIconW(command,&data)!=FALSE;
+}
+static void restoreMain(HWND h){
+ inTray=false;ShowWindow(h,IsIconic(h)?SW_RESTORE:SW_SHOW);
+ SetForegroundWindow(h);events.push_back(1);
+}
 static WNDPROC oldEdit;
 static HBRUSH fieldBrush;
 static map<int,HFONT> fonts;
@@ -58,10 +71,26 @@ static LRESULT CALLBACK editProc(HWND h,UINT m,WPARAM a,LPARAM b){
 }
 static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM a,LPARAM b){
  POINT p={GET_X_LPARAM(b),GET_Y_LPARAM(b)};
+ if(taskbarReady&&m==taskbarReady&&!headless){
+  trayAdded=trayIcon(NIM_ADD);
+  if(!trayAdded&&inTray)restoreMain(h);
+  return 0;
+ }
  switch(m){
+ case WM_APP+4:restoreMain(h);return 0;
+ case WM_APP+3:
+  if(b==WM_LBUTTONUP)restoreMain(h);
+  if(b==WM_RBUTTONUP){
+   SetForegroundWindow(h);int choice=popup("Open BloodGram\nQuit BloodGram");
+   if(choice==1)restoreMain(h);
+   if(choice==2)events.push_front(-1);
+   PostMessageW(h,WM_NULL,0,0);
+  }
+  return 0;
  case WM_APP+2:if(events.empty()||events.back()!=2)events.push_back(2);return 0;
  case WM_ACTIVATE:events.push_back(1);return 0;
- case WM_CLOSE:events.push_front(-1);return 0;
+ case WM_CLOSE:events.push_front(trayAdded?96:-1);return 0;
+ case WM_ENDSESSION:if(a)events.push_front(-1);return 0;
  case WM_GETMINMAXINFO:((MINMAXINFO*)b)->ptMinTrackSize={840,680};return 0;
  case WM_SIZE:if(a!=SIZE_MINIMIZED)events.push_back(1);return 0;
  case WM_KEYDOWN:if(a==VK_ESCAPE)events.push_back(90);return 0;
@@ -78,6 +107,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM a,LPARAM b){
   if(dragging){if(id!=hover){hover=id;events.push_back(1);}SetCursor(LoadCursor(nullptr,id>=500&&id<532?IDC_HAND:IDC_NO));return 0;}
   if(id>=5000000&&id<10000000)id=0;if(id!=hover){hover=id;events.push_back(1);}SetCursor(LoadCursor(nullptr,id?IDC_HAND:IDC_ARROW));return 0;}
  case WM_RBUTTONUP:
+  if(hit(p)>=500&&hit(p)<532){events.push_back(hit(p)+100);return 0;}
   if(hit(p)==29){events.push_back(42);return 0;}
   for(auto it=hits.rbegin();it!=hits.rend();++it){
    auto [rect,id]=*it;
@@ -103,14 +133,17 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM a,LPARAM b){
 }
 static bool initWindow(bool hidden){
  headless=hidden;
- if(!hidden&&FindWindowW(L"BloodGram.Native.1",nullptr)){
-  MessageBoxW(nullptr,L"BloodGram is already running. Close the other window before opening this version.",L"BloodGram",MB_OK|MB_ICONINFORMATION);return false;
+ if(!hidden){
+  if(auto existing=FindWindowW(L"BloodGram.Native.1",nullptr)){
+   PostMessageW(existing,WM_APP+4,0,0);return false;
+  }
  }
  Gdiplus::GdiplusStartupInput settings;Gdiplus::GdiplusStartup(&token,&settings,nullptr);
  auto mod=GetModuleHandleW(nullptr);WNDCLASSW c={};c.hInstance=mod;c.lpfnWndProc=proc;
  c.lpszClassName=L"BloodGram.Native.1";c.hCursor=LoadCursor(nullptr,IDC_ARROW);c.hIcon=LoadIconW(mod,MAKEINTRESOURCEW(1));RegisterClassW(&c);
  win=CreateWindowW(c.lpszClassName,L"BloodGram",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1140,780,nullptr,nullptr,mod,nullptr);
  if(!win)return false;
+ trayAdded=trayIcon(NIM_ADD);
  BOOL dark=TRUE;DwmSetWindowAttribute(win,20,&dark,sizeof dark);
  fieldBrush=CreateSolidBrush(rgb(0x212129));
  for(int i=0;i<3;i++){
@@ -152,6 +185,17 @@ API int bg_draw(int kind,int x,int y,int w,int h,int color,int size,int key,cons
    RECT q{x+o+i*d,y+o+j*d,x+o+i*d+d,y+o+j*d+d};FillRect(dc,&q,(HBRUSH)GetStockObject(BLACK_BRUSH));
   }return 0;
  }
+ if(kind==14){
+  // Keep the full-size viewer separate from the thumbnail cache.
+  static wstring lastPhoto;
+  static unique_ptr<Gdiplus::Bitmap> photo;
+  if(text!=lastPhoto){photo.reset();lastPhoto=text;if(!text.empty())photo.reset(Gdiplus::Bitmap::FromFile(text.c_str()));}
+  if(!photo||photo->GetLastStatus()!=Gdiplus::Ok||!photo->GetWidth()||!photo->GetHeight())return 0;
+  double ratio=min(double(w)/photo->GetWidth(),double(h)/photo->GetHeight());
+  int dw=int(photo->GetWidth()*ratio),dh=int(photo->GetHeight()*ratio);
+  Gdiplus::Graphics g(dc);
+  return g.DrawImage(photo.get(),x+(w-dw)/2,y+(h-dh)/2,dw,dh)==Gdiplus::Ok;
+ }
  if(kind==7){
   if(images.size()>128)images.clear();
   auto&image=images[text];if(!image)image.reset(Gdiplus::Bitmap::FromFile(text.c_str()));
@@ -181,7 +225,7 @@ static i64 windowOp(int op,i64 arg,const string&s){
   finishLoops();
   enterId=(int)arg;
   for(int i=0;i<3;i++)if(!used[i])ShowWindow(inputs[i],SW_HIDE);
-  if(!headless&&!IsWindowVisible(win))ShowWindow(win,SW_SHOWNOACTIVATE);
+  if(!headless&&!inTray&&!IsWindowVisible(win))ShowWindow(win,SW_SHOWNOACTIVATE);
   InvalidateRect(win,nullptr,FALSE);UpdateWindow(win);return hits.size();
  case 15:{wchar_t buf[4100];GetWindowTextW(inputs[arg],buf,4100);output=utf(buf);SecureZeroMemory(buf,sizeof buf);return output.size();}
  case 16:setting=true;SetWindowTextW(inputs[arg],wide(s).c_str());setting=false;return 1;
@@ -193,7 +237,7 @@ static i64 windowOp(int op,i64 arg,const string&s){
  case 19:{time_t t=arg;tm local{},now{};time_t current=time(nullptr);localtime_s(&now,&current);if(localtime_s(&local,&t))return 0;
  char b[40];strftime(b,40,local.tm_yday==now.tm_yday&&local.tm_year==now.tm_year?"%H:%M":"%d %b %Y  %H:%M",&local);output=b;return 1;}
  case 20:if(!headless&&GetForegroundWindow()==win)SetFocus(inputs[arg]);return 1;
- case 21:endAudio();mediaClose();DestroyWindow(win);images.clear();if(dc){SelectObject(dc,original);DeleteObject(surface);DeleteDC(dc);}
+ case 21:if(trayAdded)trayIcon(NIM_DELETE);trayAdded=false;inTray=false;endAudio();mediaClose();DestroyWindow(win);images.clear();if(dc){SelectObject(dc,original);DeleteObject(surface);DeleteDC(dc);}
  for(auto &f:fonts)DeleteObject(f.second);DeleteObject(fieldBrush);Gdiplus::GdiplusShutdown(token);return 1;
  case 22:{BYTE tmp[qrcodegen_BUFFER_LEN_MAX];SecureZeroMemory(qr,sizeof qr);qrSize=0;
  if(!s.empty()&&qrcodegen_encodeText(s.c_str(),tmp,qr,qrcodegen_Ecc_MEDIUM,1,16,qrcodegen_Mask_AUTO,true))qrSize=qrcodegen_getSize(qr);
@@ -249,6 +293,9 @@ static i64 actionOp(int op,i64 arg,const string& data){
  static WINDOWPLACEMENT saved={sizeof saved};
  static LONG_PTR style=0;
  switch(op){
+ case 76:if(trayAdded){inTray=true;ShowWindow(win,SW_HIDE);finishLoops();}return inTray;
+ case 77:return !inTray;
+ case 78:return !headless&&MessageBoxW(win,(L"Delete this Telegram folder on all devices?\n\n"+wide(data)+L"\n\nAll chats and group memberships will be kept.").c_str(),L"Delete folder",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;
  case 74:{
   // Interpret a wall clock time in the user's local zone. Reject normalized
   // dates (including times skipped during the spring daylight saving change).

@@ -15,6 +15,7 @@ pub struct Chat {
     requested: bool = false
     draft: str = ""
     ttl: i64 = 0
+    stories: i32 = 0
     sponsor: Campaign = Campaign {}
     user: i64 = 0
     marked: bool = false
@@ -43,7 +44,7 @@ pub struct Post {
 pub struct Place { id: i64, order: i64 }
 pub struct Folder { id: i64, name: str }
 pub struct Reaction { emoji: str, count: i64, chosen: bool, custom: str = "" }
-pub struct Person { id: i64, name: str, username: str = "", photo: i64 = 0, path: str = "", status: str = "", bot: bool = false }
+pub struct Person { id: i64, name: str, username: str = "", photo: i64 = 0, path: str = "", status: str = "", bot: bool = false, premium: bool = false, badge: str = "", stories: i32 = 0 }
 pub struct Model {
     stage: str = "setup"
     notice: str = ""
@@ -56,6 +57,9 @@ pub struct Model {
     retry: i64 = 0
     chats: Vec<Chat> = []
     people: Vec<Person> = []
+    badges: Vec<Post> = []
+    viewer: Viewer = Viewer {}
+    revision: i64 = 0
     rows: Vec<u64> = []
     posts: Vec<Post> = []
     active: i64 = 0
@@ -179,6 +183,7 @@ fn auth(mut s: Model, a: std.json.Cursor) needs { Native } {
         else { s.notice = "QR unavailable. Try your phone number." }
     } else if s.stage == "Ready" {
         s.listing = true
+        request("loadActiveStories", "activeStories", ",\"story_list\":{\"@type\":\"storyListMain\"}")
         request("loadChats", "list", ",\"limit\":60")
     } else if s.stage == "Closed" {
         let _ = sys(43, 0, "")

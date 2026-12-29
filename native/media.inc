@@ -161,7 +161,10 @@ static bool decode(const string& file,bool preview,int kind,Pixels& pix){
  Process proc;
  wstring options=L"-i \""+path+L"\" -an -vf \"";
  if(!preview)options+=L"fps=20,";
- options+=L"scale=224:224:force_original_aspect_ratio=decrease:flags=bicubic,format=bgra,pad=224:224:(ow-iw)/2:(oh-ih)/2:color=black@0\" ";
+ if(kind==8){
+  pix.resize(720*720);
+  options+=L"scale=720:720:force_original_aspect_ratio=decrease:flags=bicubic,format=bgra,pad=720:720:(ow-iw)/2:(oh-ih)/2:color=black@0\" ";
+ }else options+=L"scale=224:224:force_original_aspect_ratio=decrease:flags=bicubic,format=bgra,pad=224:224:(ow-iw)/2:(oh-ih)/2:color=black@0\" ";
  options+=preview?L"-frames:v 1 ":L"-t 65 ";
  if(!proc.run(options+L"-pix_fmt bgra -f rawvideo pipe:1"))return false;
  thread audio;
@@ -169,7 +172,7 @@ static bool decode(const string& file,bool preview,int kind,Pixels& pix){
  while(!mediaExit&&(preview||!cancelled())){
   if(proc.read(pix.data(),pix.size()*4,preview)!=pix.size()*4)break;
   if(preview)return true;
-  if(!frames){start=GetTickCount64();if(kind==2||kind==6)audio=thread(sound,path);}
+  if(!frames){start=GetTickCount64();if(kind==2||kind==6||kind==8)audio=thread(sound,path);}
   auto target=start+50ULL*frames++;
   while(!cancelled()&&GetTickCount64()<target)Sleep(2);
   publish(pix);repaintMedia();
@@ -225,7 +228,8 @@ static int drawClip(int x,int y,int w,int h,int kind,int key,const string& path)
  auto& pix=on&&!frame.empty()?frame:slot&&!slot->pixels.empty()?slot->pixels:posters[path];if(pix.empty())return 0;
  Gdiplus::Graphics g(dc);Gdiplus::GraphicsPath mask;
  if(kind==2){mask.AddEllipse(x,y,w,h);g.SetClip(&mask);}
- Gdiplus::Bitmap bmp(edge,edge,edge*4,PixelFormat32bppARGB,(BYTE*)pix.data());
+ int side=pix.size()==720*720?720:edge;
+ Gdiplus::Bitmap bmp(side,side,side*4,PixelFormat32bppARGB,(BYTE*)pix.data());
  g.DrawImage(&bmp,x,y,w,h);return on?2:slot&&!slot->pixels.empty()?3:1;
 }
 static void haltClip(){

@@ -115,19 +115,19 @@ fn sidebar(mut s: Model, h: i32) needs { Native } {
         y = 229
     } else {
         tab(12, 124, 54, "All", s.filter == 0, 32)
-        tab(71, 124, 91, "Personal", s.filter == -1, 33)
-        tab(167, 124, 84, "Unread", s.filter == -2, 34)
         tab(256, 124, 40, "+", false, 35)
-        if !s.folders.is_empty() {
-            for j in s.folder_start..s.folders.len() {
-                if j >= s.folder_start + 3 { break }
-                let f = s.folders[j].clone()
-                let step = if s.folders.len() > 3 { 84i32 } else { 96i32 }
-                tab(12 + (j - s.folder_start).to_i32() * step, 163, step - 4, f.name, f.id == s.filter, 500 + j.to_i32())
+        for j in s.folder_start..s.folders.len() {
+            if j >= s.folder_start + 5 { break }
+            let f = s.folders[j].clone()
+            let n = (j - s.folder_start).to_i32()
+            let step = if s.folders.len() > 5 { 84i32 } else { 96i32 }
+            if n < 2 { tab(71 + n * 92, 124, 88, f.name, f.id == s.filter, 500 + j.to_i32()) }
+            else {
+                tab(12 + (n - 2) * step, 163, step - 4, f.name, f.id == s.filter, 500 + j.to_i32())
+                y = 204
             }
-            if s.folders.len() > 3 { tab(264, 163, 32, "›", false, 45) }
-            y = 204
         }
+        if s.folders.len() > 5 { tab(264, 163, 32, "›", false, 45); y = 204 }
     }
     if !s.voice.phase.is_empty() { call_bar(s, y); y = y + 124 }
     for j in s.first..s.rows.len() {
@@ -136,6 +136,12 @@ fn sidebar(mut s: Model, h: i32) needs { Native } {
         let c = s.chats[i].clone()
         let selected = if s.naming { for pick in s.picks { if pick == c.id { break true } } else { false } } else { c.id == s.active }
         box(8, y, 292, 68, if selected { 0x40202c } else { PANEL }, 12, 1000 + i.to_i32())
+        let who = user_index(s, c.user)
+        let level = if c.stories > 0 { c.stories } else if c.user > 0 && who < s.people.len() { s.people[who].stories } else { 0i32 }
+        if level > 0 && !s.naming && s.forwarding == 0 {
+            box(13, y + 7, 54, 54, if level == 2 { PINK } else { SOFT }, 27, 60000000 + i.to_i32())
+            box(16, y + 10, 48, 48, PANEL, 24, 0)
+        }
         box(18, y + 12, 44, 44, 0x542a39, 22, 0)
         if !c.path.is_empty() { let _ = paint(7, 18, y + 12, 44, 44, 0, 0, 0, c.path) }
         else {
@@ -145,7 +151,7 @@ fn sidebar(mut s: Model, h: i32) needs { Native } {
                 request("downloadFile", "avatar", ",\"file_id\":${c.avatar},\"priority\":1")
             }
         }
-        label(74, y + 9, 158, c.name, INK, -16)
+        name_badge(mut s, c.user, 74, y + 9, 158, c.name, INK, -16, false)
         label(233, y + 9, 61, c.stamp, SOFT, 12)
         label(74, y + 34, 178, c.last, SOFT, 14)
         if s.naming { center(251, y + 25, 41, if selected { "✓" } else { "○" }, PINK, -19) }
@@ -207,7 +213,8 @@ fn history(mut s: Model, right: i32, bottom: i32) needs { Native } {
         if p.author != 0 && y >= top && y + 30 <= bottom {
             box(x + 9, y + 4, width - 110, 22, if p.mine { 0x49202e } else { 0x212129 }, 6, 10000000 + i.to_i32())
         }
-        label(x + 14, y + 5, width - 110, if p.mine { "You" } else { author(s, p.author) }, PINK, -13)
+        let sender = if p.mine { "You" } else { author(s, p.author) }
+        name_badge(mut s, p.author, x + 14, y + 5, width - 110, sender, PINK, -13, false)
         if p.reply != 0 {
             let j = post_index(s, p.reply)
             label(x + 14, y + 27, width - 28, if j < s.posts.len() { "↳  ${s.posts[j].body}" } else { "↳  Reply" }, SOFT, 13)
@@ -279,7 +286,7 @@ fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
     let r = if s.details && w > 1040 { w - 242 } else { w }
     box(309, 0, r - 309, 71, PANEL, 0, 0)
     box(318, 7, r - 622, 57, PANEL, 10, 26)
-    label(330, 11, r - 630, c.name, INK, -19)
+    name_badge(mut s, c.user, 330, 11, r - 630, c.name, INK, -19, false)
     label(330, 36, r - 630, c.kind, SOFT, 14)
     btn(r - 301, 14, 106, if c.ttl == 0 { "Auto-delete" } else { "⏱ ${duration_label(c.ttl)}" }, LINE, 44)
     btn(r - 187, 14, 86, if s.search { "Close" } else { "Search" }, LINE, 25)
@@ -289,7 +296,7 @@ fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
         if r == w {
             box(x, 71, 242, h - 71, PANEL, 0, 0)
         } else { box(x, 0, 242, h, PANEL, 0, 0) }
-        profile_panel(s, x, c)
+        profile_panel(mut s, x, c)
         if r == w { return 0 }
     }
     if s.search {
@@ -347,6 +354,16 @@ fn draw(mut s: Model) -> i64 needs { Native } {
         for j in 0..s.chats[s.selected].sponsor.ads.len() { s.chats[s.selected].sponsor.ads[j].visible = false }
         if s.sponsor_video != 0 { sponsor_player(mut s, w, h); return sys(14, 0, "") }
     }
+    if !s.viewer.mode.is_empty() {
+        s.viewer.shown = 0
+        viewer_draw(mut s, w, h)
+        let hits = sys(14, 0, "")
+        if s.viewer.shown != 0 && s.viewer.opened == 0 && sys(26, 0, "") == 1 {
+            s.viewer.opened = s.viewer.shown
+            request("openStory", "storyState", ",\"story_poster_chat_id\":${s.viewer.owner},\"story_id\":${s.viewer.shown}")
+        }
+        return hits
+    }
     let id = if s.stage == "Ready" { conversation(mut s, w, h) } else { welcome(s, w, h) }
     if !s.notice.is_empty() {
         if s.stage == "Ready" { label(327, h - 90, w - 355, s.notice, PINK, 14) }
@@ -369,7 +386,7 @@ fn call_bar(s: Model, y: i32) needs { Native } {
     else if s.voice.started > 0 { btn(20, y + 64, 132, if s.voice.muted { "Unmute" } else { "Mute" }, LINE, 73) }
     btn(161, y + 64, 126, if s.voice.accepted { "Hang up" } else { "Decline" }, RED, 72)
 }
-fn profile_panel(s: Model, x: i32, c: Chat) needs { Native } {
+fn profile_panel(mut s: Model, x: i32, c: Chat) needs { Native } {
     let i = user_index(s, s.profile)
     let title = c.name.clone()
     let photo = c.path.clone()
@@ -380,14 +397,17 @@ fn profile_panel(s: Model, x: i32, c: Chat) needs { Native } {
         photo = p.path.clone()
         about = if !p.username.is_empty() { "@${p.username}" } else { p.status.clone() }
     }
-    box(x + 76, 83, 90, 90, 0x542a39, 45, 0)
+    box(x + 76, 83, 90, 90, 0x542a39, 45, 46)
     if photo.is_empty() { center(x, 108, 242, "◆", PINK, 29) }
     else { let _ = paint(7, x + 76, 83, 90, 90, 0, 0, 0, photo) }
-    center(x + 10, 181, 222, title, INK, -19)
+    let owner = s.profile
+    name_badge(mut s, owner, x + 10, 189, 222, title, INK, -19, true)
     center(x + 10, 211, 222, about, PINK, 15)
     let uid = if s.profile > 0 { s.profile } else { c.id }
     center(x, 239, 242, "ID  $uid", SOFT, 13)
-    let _ = paint(10, x + 19, 289, 204, 100, INK, 15, 0, s.bio)
+    tab(x + 18, 281, 100, "Photos", false, 46)
+    tab(x + 124, 281, 100, "Stories", false, 47)
+    let _ = paint(10, x + 19, 324, 204, 61, INK, 15, 0, s.bio)
     if s.profile != c.user && s.profile > 0 { btn(x + 20, 390, 202, "Message", LINE, 38) }
     if s.callable && s.voice.phase.is_empty() { btn(x + 20, 440, 202, "Voice call", RED, 70) }
     if !s.naming {
@@ -509,4 +529,69 @@ fn sponsor_player(mut s: Model, w: i32, h: i32) needs { Native } {
         return
     }
     close_sponsor_video(mut s)
+}
+
+fn name_badge(mut s: Model, user: i64, x: i32, y: i32, w: i32, name: str, color: i32, size: i32, centered: bool) needs { Native } {
+    let i = if user == 0 { s.people.len() } else { user_index(s, user) }
+    let badge = ""
+    let star = false
+    if user > 0 && i < s.people.len() {
+        badge = s.people[i].badge.clone()
+        star = s.people[i].premium
+    }
+    let decorated = star || !badge.is_empty()
+    if !decorated && !centered { label(x, y, w, name, color, size); return }
+    let room = if decorated { w - 24 } else { w }
+    let measured = paint(12, 0, 0, room, 40, color, size, 0, name)
+    let width = if measured > room { room } else { measured }
+    let start = if centered { x + (room - width) / 2 } else { x }
+    label(start, y, room, name, color, size)
+    if !decorated { return }
+    let bx = start + width + 3
+    if !badge.is_empty() && badge != "0" {
+        let known = false
+        for item in s.badges {
+            if item.body != badge { continue }
+            known = true
+            if !item.path.is_empty() && paint(13, bx, y + 1, 22, 22, 0, item.clip + 10, 0, item.path) > 0 { return }
+            break
+        }
+        if !known {
+            s.badges.push(Post { body: badge.clone() })
+            request("getCustomEmojiStickers", "badge$badge", ",\"custom_emoji_ids\":[${std.json.encode(badge)}]")
+        }
+    }
+    label(bx, y, 23, "★", 0xb599ff, -19)
+}
+
+fn viewer_draw(mut s: Model, w: i32, h: i32) needs { Native } {
+    let at = s.viewer.at
+    let count = s.viewer.items.len()
+    let story = s.viewer.mode == "stories" || s.viewer.mode == "saved"
+    let title = if s.viewer.mode == "saved" { "Profile stories" } else if story { "Stories" } else { "Profile photos" }
+    let more = if s.viewer.next > 0 { "+" } else { "" }
+    let position = if count > 0 { "   ${at + 1} / $count$more" } else { "" }
+    label(26, 22, w - 395, "$title$position", INK, -20)
+    btn(w - 118, 13, 96, "Close", LINE, 48)
+    if story { btn(w - 288, 13, 160, if s.viewer.mode == "saved" { "Active stories" } else { "Profile stories" }, LINE, 52) }
+    if at > 0 { btn(20, h / 2 - 22, 85, "‹ Prev", LINE, 49) }
+    if at + 1 < count || s.viewer.next > 0 { btn(w - 105, h / 2 - 22, 85, "Next ›", LINE, 50) }
+    if !s.viewer.error.is_empty() { center(112, h / 2 - 20, w - 224, s.viewer.error, SOFT, 17); return }
+    if at >= count || s.viewer.loading { center(112, h / 2 - 20, w - 224, "Loading…", SOFT, 17); return }
+    let item = s.viewer.items[at].clone()
+    let area = h - if item.body.is_empty() { 133i32 } else { 212i32 }
+    let visible = false
+    if item.clip == 8 {
+        if !s.viewer.playing && sys(26, 0, "") == 1 {
+            s.viewer.playing = true
+            let _ = sys(50, 8, item.path)
+        }
+        let side = if w - 224 < area { w - 224 } else { area }
+        visible = paint(13, (w - side) / 2, 70, side, side, 0, 8, 0, item.path) > 0
+        btn(w - 399, 13, 101, "Replay", LINE, 51)
+    } else { visible = paint(14, 112, 70, w - 224, area, 0, 0, 0, item.path) > 0 }
+    if !visible { center(112, h / 2 - 20, w - 224, if item.clip == 8 { "Loading video…" } else { "Photo unavailable" }, SOFT, 16) }
+    if !item.body.is_empty() { let _ = paint(10, 118, h - 128, w - 236, 76, INK, 16, 0, item.body) }
+    center(112, h - 49, w - 224, item.stamp, SOFT, 15)
+    if visible && story { s.viewer.shown = item.id }
 }
