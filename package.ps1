@@ -7,6 +7,8 @@ foreach($name in $names){Copy-Item -LiteralPath "release-media/$name" -Destinati
 Copy-Item release-media/*-LICENSE.txt,release-media/rlottie-*.txt,release-media/Calls-NOTICES.md,README.md,Setup-Media.ps1 -Destination $folder
 $files=Get-ChildItem $folder -File
 if($files | Where-Object {$_.Name -notin $names -and $_.Name -notmatch '^(README.md|Setup-Media.ps1|Calls-NOTICES.md|[\w-]+-LICENSE.txt|rlottie-[A-Z]+.txt)$'}){throw 'Unexpected file in package directory'}
+& "$PSScriptRoot/check-package.ps1" -Folder $folder
 Compress-Archive -LiteralPath $folder -DestinationPath "$folder.zip" -Force
 $hash=(Get-FileHash "$folder.zip").Hash.ToLowerInvariant()
 "$hash  BloodGram-0.3.0-win-x64.zip" | Set-Content "$folder.zip.sha256" -Encoding ascii
+
