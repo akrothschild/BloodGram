@@ -1,0 +1,43 @@
+namespace client
+
+shareable extern service Native {
+    fn call(op: i32, arg: i64, @ptr data: [u8], n: u64) -> i64 = "bg_call"
+    fn read(@ptr mut buf: [u8], n: u64) -> u64 = "bg_read"
+    fn draw(kind: i32, x: i32, y: i32, w: i32, h: i32, color: i32, size: i32, key: i32, @ptr data: [u8], n: u64) -> i32 = "bg_draw"
+}
+
+fn sys(op: i32, arg: i64, data: str) -> i64 needs { Native } {
+    Native.call(op, arg, std.bytes.of_str(data), data.len())
+}
+
+fn result() -> str needs { Native } {
+    let n = sys(0, 0, "").to_u64()
+    if n == 0 { return "" }
+    let b: Vec<u8> = Vec.filled(n, 0)
+    let k = Native.read(mut b.items.slice_mut(0, n), n)
+    std.text.from_utf8_slice(b.view_of()[0..k]) ?? ""
+}
+
+fn num(c: std.json.Cursor, key: str) -> i64 {
+    if (try c.field(key)) is .Ok(v) { return v.as_i64() ?? 0 }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native, std.sys.Host } {
+        if sys(1, 0, "") == 0 { return 1u8 }
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "--offline-benchmark" {
+            if sys(10, 1, "") == 0 { return 2u8 }
+            let s = Model {}
+            let _ = draw(mut s)
+            let _ = sys(37, 0, "")
+            let _ = sys(21, 0, "")
+            return 0u8
+        }
+        run()
+    }
+}
+test "signed ids" { assert num(std.json.Cursor.new(std.bytes.of_str(r#"{"id":-1001234567890}"#)), "id") == -1001234567890 }
+
+

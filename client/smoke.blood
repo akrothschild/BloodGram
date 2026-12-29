@@ -1,0 +1,29 @@
+namespace client.smoke
+
+pub fn main() {
+    provide { client.Native } {
+        assert client.sys(1, 0, "") == 1
+        assert client.sys(2, 0, r#"{"@type":"getTextEntities","text":"🌑 https://telegram.org"}"#) == 1
+        let reply = client.result()
+        assert reply.contains("textEntityTypeUrl") && reply.contains("\"offset\":3")
+        assert client.sys(9, 0, "") == 1
+        client.verify_ui()
+        assert client.sys(4, 0, "") > 0
+        let limit = client.clock() + 5000
+        let ready = false
+        let closed = false
+        while client.clock() < limit {
+            if client.sys(7, 0, "") == 0 { let _ = client.sys(33, 5, ""); continue }
+            let data = client.result()
+            if !ready && data.contains("authorizationStateWaitTdlibParameters") {
+                ready = true
+                client.request("close", "test", "")
+            }
+            if data.contains("authorizationStateClosed") { closed = true; break }
+        }
+        let _ = client.sys(8, 0, "")
+        assert ready && closed
+    }
+}
+
+

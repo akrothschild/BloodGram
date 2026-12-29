@@ -1,0 +1,230 @@
+namespace client
+
+test "API settings validation" {
+    assert valid("123", "00112233445566778899aabbccddeeff")
+    assert !valid("0", "00112233445566778899aabbccddeeff")
+    assert !valid("123", "x")
+}
+test "ordered main list and search" {
+    let s = Model {}
+    s.chats.push(Chat { name: "One", folded: "one", order: 20 })
+    s.chats.push(Chat { name: "Two", order: 9223372036854775806 })
+    s.chats.push(Chat { name: "Hidden" })
+    arrange(mut s)
+    assert s.rows.len() == 2 && s.rows[0] == 1
+    s.query = "one"
+    s.dirty = true
+    arrange(mut s)
+    assert s.rows.len() == 1 && s.rows[0] == 0
+}
+
+fn verify_ui() needs { Native } {
+    assert sys(10, 1, "") == 1
+    let s = Model {}
+    assert lower("МАРИЯ") == "мария"
+    assert draw(mut s) == 2
+    assert sys(31, 0, "../.tools/welcome.png") == 1
+    let challenge = r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitOtherDeviceConfirmation","link":"tg://login?token=synthetic"}}"#
+    received(mut s, challenge)
+    assert s.expiry > 0 && sys(32, 0, "") > 0
+    let _ = draw(mut s)
+    expire(mut s, s.expiry)
+    assert sys(32, 0, "") == 0
+    received(mut s, challenge.replace("synthetic", "refreshed"))
+    assert sys(32, 0, "") > 0
+    handle(mut s, 13)
+    assert s.restart && s.phone && sys(32, 0, "") == 0
+    s = Model { phone: true }
+    received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitPhoneNumber"}}"#)
+    set(0, "test")
+    submit(mut s)
+    assert result().contains("setAuthenticationPhoneNumber")
+    received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitCode"}}"#)
+    assert !s.phone
+    set(0, "test")
+    submit(mut s)
+    assert result().contains("checkAuthenticationCode")
+    received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitPassword"}}"#)
+    assert s.stage == "WaitPassword" && draw(mut s) == 1
+    set(0, "test")
+    submit(mut s)
+    assert s.busy && result().contains("checkAuthenticationPassword")
+    received(mut s, r#"{"@type":"error","code":400,"@extra":"auth","message":"secret"}"#)
+    assert !s.busy && !s.notice.contains("secret") && !s.notice.is_empty()
+    received(mut s, r#"{"@type":"updateNewChat","chat":{"id":-1001234567890,"title":"Project team","type":{"@type":"chatTypeSupergroup"},"positions":[{"list":{"@type":"chatListMain"},"order":"9007199254740997"}],"unread_count":7}}"#)
+    received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateReady"}}"#)
+    assert s.chats.len() == 1 && s.chats[0].order == 9007199254740997
+    select_chat(mut s, 0)
+    assert result().contains("getChatHistory")
+    let response = r#"{"@type":"messages","@extra":"page1","messages":[{"chat_id":-1001234567890,"id":74000000000001,"content":{"@type":"messageText","text":{"text":"Hello from the offline test"}}}]}"#
+    received(mut s, response)
+    received(mut s, response)
+    assert s.posts.len() == 1 && !s.more
+    s.more = true
+    page(mut s)
+    assert result().contains("\"from_message_id\":74000000000001")
+    received(mut s, response.replace("74000000000001", "70000000000000"))
+    assert s.posts.len() == 2 && s.cursor == 70000000000000
+    received(mut s, r#"{"@type":"updateMessageContent","chat_id":-1001234567890,"message_id":70000000000000,"new_content":{"@type":"messageText","text":{"text":"Edited text"}}}"#)
+    assert s.posts[1].body == "Edited text"
+    handle(mut s, 1000000)
+    set(0, "A \"quoted\" reply")
+    send_post(mut s)
+    let packet = result()
+    assert packet.contains("inputMessageReplyToMessage") && packet.contains("sendMessage")
+    send_post(mut s)
+    assert s.serial == 1
+    received(mut s, r#"{"@type":"message","@extra":"send1","chat_id":-1001234567890,"id":75000000000000,"is_outgoing":true,"sending_state":{"@type":"messageSendingStatePending"},"content":{"@type":"messageText","text":{"text":"A reply"}}}"#)
+    assert s.posts[0].status == "Sending…" && !s.pending
+    received(mut s, r#"{"@type":"updateMessageSendSucceeded","old_message_id":75000000000000,"message":{"chat_id":-1001234567890,"id":76000000000000,"is_outgoing":true,"content":{"@type":"messageText","text":{"text":"A reply"}}}}"#)
+    assert s.posts.len() == 3 && s.posts[0].status.is_empty()
+    s.attach = "C:/sample/test.txt"
+    send_post(mut s)
+    assert result().contains("inputDocument")
+    received(mut s, r#"{"@type":"error","code":429,"@extra":"send2"}"#)
+    assert s.retry > clock() && !s.pending
+    expire(mut s, s.retry)
+    s.attach = ""
+    received(mut s, r#"{"@type":"ok","@extra":"list"}"#)
+    received(mut s, r#"{"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}}"#)
+    s.details = true
+    assert draw(mut s) > 5
+    assert sys(31, 0, "../.tools/chat.png") == 1
+    received(mut s, r#"{"@type":"updateDeleteMessages","chat_id":-1001234567890,"message_ids":[70000000000000]}"#)
+    assert s.posts.len() == 2
+    verify_features(mut s)
+    received(mut s, r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateClosed"}}"#)
+    assert s.chats.is_empty() && s.posts.is_empty() && s.stage == "saved"
+    let _ = sys(21, 0, "")
+}
+
+fn verify_features(mut s: Model) needs { Native } {
+    received(mut s, r#"{"@type":"updateChatFolders","chat_folders":[{"id":8,"name":{"text":{"text":"Work"}}}]}"#)
+    received(mut s, r#"{"@type":"updateNewChat","chat":{"id":12,"title":"Alex","type":{"@type":"chatTypePrivate","user_id":12},"positions":[{"list":{"@type":"chatListMain"},"order":"123456789000"},{"list":{"@type":"chatListFolder","chat_folder_id":8},"order":"6000"}]}}"#)
+    handle(mut s, 33)
+    arrange(mut s)
+    assert s.rows.len() == 1 && s.chats[s.rows[0]].user == 12
+    handle(mut s, 34)
+    arrange(mut s)
+    assert s.rows.len() == 1 && s.chats[s.rows[0]].unread == 7
+    choose(mut s, 8)
+    arrange(mut s)
+    assert folder_title(s) == "Work" && s.rows.len() == 1
+    assert result().contains("chatListFolder")
+    s.naming = true
+    set(1, "Project")
+    handle(mut s, 37)
+    assert result().contains("createChatFolder")
+    choose(mut s, 0)
+    received(mut s, r#"{"@type":"updateUser","user":{"id":12,"first_name":"Alex","last_name":"Moore","usernames":{"active_usernames":["alex"]}}}"#)
+    received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":-1001234567890,"id":78000000000000,"sender_id":{"user_id":12},"content":{"@type":"messageVideoNote","video_note":{"duration":2,"video":{"id":42,"local":{"is_downloading_completed":true,"path":"../.tools/sample.mp4"}}}}}}"#)
+    assert s.posts[0].clip == 2 && s.posts[0].file == 42
+    handle(mut s, 10000000)
+    received(mut s, r#"{"@type":"userFullInfo","@extra":"profile12","can_be_called":true,"bio":{"text":"Offline profile test"}} "#)
+    assert s.profile == 12 && s.callable && s.people[0].username == "alex"
+    received(mut s, r#"{"@type":"updateMessageInteractionInfo","chat_id":-1001234567890,"message_id":78000000000000,"interaction_info":{"reactions":{"reactions":[{"type":{"@type":"reactionTypeEmoji","emoji":"❤"},"total_count":3,"is_chosen":true},{"type":{"@type":"reactionTypeEmoji","emoji":"👍"},"total_count":2}]}}}"#)
+    assert s.posts[0].reactions.len() == 2
+    handle(mut s, 30000000)
+    assert result().contains("removeMessageReaction")
+    handle(mut s, 30000001)
+    assert result().contains("addMessageReaction")
+    handle(mut s, 30000009)
+    assert result().contains("getMessageAvailableReactions")
+    let options = r#"{"@type":"availableReactions","@extra":"optionsE-78000000000000","top_reactions":[{"type":{"@type":"reactionTypeEmoji","emoji":"❤"}},{"type":{"@type":"reactionTypePaid"}}],"recent_reactions":[{"type":{"@type":"reactionTypeEmoji","emoji":"❤"}}]}"#
+    received(mut s, options.replace("optionsE", "options${s.epoch}"))
+    assert s.options.len() == 1
+    let _ = draw(mut s)
+    handle(mut s, 300)
+    assert result().contains("removeMessageReaction")
+    assert sys(40, 0, "") == 1
+    assert result().contains("library_versions")
+    received(mut s, r#"{"@type":"updateCall","call":{"id":17,"user_id":12,"state":{"@type":"callStatePending"}}}"#)
+    assert s.voice.phase == "Incoming call"
+    let _ = draw(mut s)
+    let _ = sys(33, 550, "")
+    let _ = draw(mut s)
+    assert sys(31, 0, "../.tools/features.png") == 1
+    handle(mut s, 71)
+    assert result().contains("acceptCall")
+    handle(mut s, 72)
+    assert result().contains("discardCall") && s.voice.phase.is_empty()
+    let _ = draw(mut s)
+    assert sys(31, 0, "../.tools/profile.png") == 1
+    handle(mut s, 61)
+    received(mut s, r#"{"@type":"stickers","@extra":"Stickers","stickers":[{"emoji":"🥰","sticker":{"id":34}}]}"#)
+    handle(mut s, 200)
+    assert media_body(s, "{}").contains("inputMessageSticker")
+    handle(mut s, 60)
+    received(mut s, r#"{"@type":"animations","@extra":"GIFs","animations":[{"animation":{"id":89}}]}"#)
+    handle(mut s, 200)
+    assert media_body(s, "{}").contains("inputMessageAnimation")
+    s.clip = 2
+    assert media_body(s, "{}").contains("inputMessageVideoNote")
+    assert sys(55, 0, "../.tools/sample.mp4") == 1
+    assert sys(55, 0, "../.tools/sample.webp") == 1
+    assert sys(55, 0, "../.tools/sample.gif") == 1
+    assert sys(55, 0, "../.tools/sample.tgs") == 1
+    assert sys(50, 1, "../.tools/sample.mp4") == 1
+    let _ = sys(33, 180, "")
+    assert sys(51, 0, "") == 1
+    assert sys(58, 0, "") == 1
+    for k in 1..3 {
+        assert sys(52, k.to_i64(), "../.tools/sample.mp4") == 1
+        let deadline = clock() + 12000
+        while sys(53, 0, "") == 1 && clock() < deadline { let _ = sys(33, 25, "") }
+        assert sys(53, 0, "") == 2
+        let converted = result()
+        assert sys(55, 0, converted) == 1
+    }
+    received(mut s, r#"{"@type":"stickerSets","sets":[{"id":"98765432101234567","title":"Test pack"}]}"#)
+    assert s.packs.len() == 1 && s.packs[0].id == 98765432101234567
+    s.active = 500
+    s.posts = []
+    received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":500,"id":1,"forward_info":{"origin":{"@type":"messageOriginChannel","chat_id":-90}},"content":{"@type":"messagePhoto","photo":{"sizes":[{"photo":{"id":12}},{"photo":{"id":13}}]},"caption":{"text":"Hello"}}}}"#)
+    assert s.posts[0].clip == 4 && s.posts[0].file == 13 && s.posts[0].origin.contains("Forwarded") && s.posts[0].body.contains("Hello")
+    received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":500,"id":2,"content":{"@type":"messageVoiceNote","voice_note":{"duration":90,"voice":{"id":55}}}}}"#)
+    assert s.posts[0].clip == 5 && s.posts[0].file == 55
+    play_clip(mut s, 0)
+    assert result().contains("downloadFile") && s.play == 55
+    received(mut s, r#"{"@type":"updateNewMessage","message":{"chat_id":500,"id":3,"content":{"@type":"messageVideo","video":{"duration":15,"video":{"id":56}}}}}"#)
+    assert s.posts[0].clip == 6
+    s.profile = 12
+    received(mut s, r#"{"@type":"userFullInfo","@extra":"profile12","block_list":{"@type":"blockListMain"}}"#)
+    assert s.block_ready && s.blocked
+    s.details = true
+    handle(mut s, 41)
+    let unblock = result()
+    assert unblock.contains("setMessageSenderBlockList") && unblock.contains("\"block_list\":null")
+    received(mut s, r#"{"@type":"userFullInfo","@extra":"profile12"}"#)
+    handle(mut s, 41)
+    assert result().contains("blockListMain")
+    s.forwarding = 1
+    handle(mut s, 1001)
+    let packet = result()
+    assert packet.contains("forwardMessages") && packet.contains("\"chat_id\":12,") && packet.contains("\"from_chat_id\":500,") && packet.contains("\"message_ids\":[1]")
+    received(mut s, r#"{"@type":"messages","@extra":"forward","total_count":1,"messages":[null]}"#)
+    assert s.notice.contains("Could not")
+    received(mut s, r#"{"@type":"messages","@extra":"forward","total_count":1,"messages":[{"id":123}]}"#)
+    assert s.notice == "Forward requested."
+    assert sys(55, 0, "../.tools/photo.jpg") == 1
+    let timeout = clock() + 5000
+    let running = false
+    while !running && clock() < timeout {
+        let _ = sys(12, 0, "")
+        let gif = paint(13, 30, 50, 100, 100, 0, 11, 0, "../.tools/sample.gif")
+        let sticker = paint(13, 140, 50, 100, 100, 0, 13, 0, "../.tools/sample.tgs")
+        let video = paint(13, 250, 50, 100, 100, 0, 16, 0, "../.tools/sample.mp4")
+        let _ = sys(14, 0, "")
+        running = gif == 3 && sticker == 3 && video == 3
+        let _ = sys(33, 25, "")
+    }
+    assert running
+    let _ = sys(12, 0, "")
+    let _ = sys(14, 0, "")
+    assert sys(50, 5, "../.tools/silent.ogg") == 1
+    let limit = clock() + 5000
+    while sys(59, 0, "../.tools/silent.ogg") == 1 && clock() < limit { let _ = sys(33, 25, "") }
+    assert sys(60, 0, "") >= 90000
+    let _ = sys(51, 0, "")
+}
+

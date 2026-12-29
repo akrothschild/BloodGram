@@ -1,0 +1,278 @@
+namespace client
+
+fn page(mut s: Model) needs { Native } {
+    if s.active == 0 || !s.more || s.loading { return }
+    s.loading = true
+    let args = ",\"chat_id\":${s.active},\"from_message_id\":${s.cursor},\"limit\":40"
+    if s.term.is_empty() {
+        request("getChatHistory", "page${s.epoch}", args)
+    } else {
+        request("searchChatMessages", "page${s.epoch}", "$args,\"query\":${std.json.encode(s.term)}")
+    }
+}
+fn reset_history(mut s: Model) needs { Native } {
+    let _ = sys(51, 0, "")
+    s.forwarding = 0
+    s.play = 0
+    s.reacting = 0
+    s.epoch = s.epoch + 1
+    s.cursor = 0
+    s.posts = []
+    s.loading = false
+    s.more = true
+    s.scroll = 0
+    s.maximum = 0
+    s.reply = 0
+    s.notice = ""
+    page(mut s)
+}
+fn select_chat(mut s: Model, i: u64) needs { Native } {
+    if i >= s.chats.len() || s.pending || s.encoding { return }
+    cancel_edit(mut s)
+    if s.active != 0 {
+        s.chats[s.selected].draft = input(0)
+        request("closeChat", "close", ",\"chat_id\":${s.active}")
+    }
+    s.selected = i
+    s.active = s.chats[i].id
+    s.viewed = 0
+    clear_media(mut s)
+    s.details = false
+    s.profile = 0
+    s.naming = false
+    s.search = false
+    s.term = ""
+    set(1, "")
+    set(0, s.chats[i].draft)
+    request("openChat", "open", ",\"chat_id\":${s.active}")
+    reset_history(mut s)
+}
+fn send_post(mut s: Model) needs { Native } {
+    if s.active == 0 || s.reacting != 0 || s.pending || s.encoding || !s.picker.is_empty() || s.lookup || clock() < s.retry { return }
+    let body = input(0).trim()
+    if body.is_empty() && s.attach.is_empty() && s.asset == 0 { return }
+    if (s.clip == 2 || s.clip == 3) && !body.is_empty() { s.notice = "Video notes and stickers cannot include a caption."; return }
+    let text = "{\"@type\":\"formattedText\",\"text\":${std.json.encode(body)}}"
+    let reply = if s.reply == 0 { "" } else { ",\"reply_to\":{\"@type\":\"inputMessageReplyToMessage\",\"message_id\":${s.reply}}" }
+    let payload = if s.attach.is_empty() && s.asset == 0 {
+        "{\"@type\":\"inputMessageText\",\"text\":$text}"
+    } else {
+        media_body(s, text)
+    }
+    s.pending = true
+    s.serial = s.serial + 1
+    s.sending = input(0)
+    if s.editing != 0 {
+        s.notice = "Saving…"
+        request("editMessageText", "send${s.serial}", ",\"chat_id\":${s.active},\"message_id\":${s.editing},\"input_message_content\":$payload")
+        return
+    }
+    s.notice = "Sending…"
+    request("sendMessage", "send${s.serial}", ",\"chat_id\":${s.active}$reply,\"input_message_content\":$payload")
+}
+fn downloaded(mut s: Model, f: std.json.Cursor) needs { Native } {
+    let id = num(f, "id")
+    let p = path(f)
+    if id == 0 || p.is_empty() { return }
+    for i in 0..s.chats.len() { if s.chats[i].avatar == id { s.chats[i].path = p.clone() } }
+    for i in 0..s.posts.len() { if s.posts[i].file == id { s.posts[i].path = p.clone() } }
+    for i in 0..s.people.len() { if s.people[i].photo == id { s.people[i].path = p.clone() } }
+    for i in 0..s.gallery.len() { if s.gallery[i].file == id { s.gallery[i].path = p.clone() } }
+    if s.play == id {
+        s.play = 0
+        s.notice = ""
+        for i in 0..s.posts.len() { if s.posts[i].file == id { play_clip(mut s, i); break } }
+    }
+    if s.saving == id {
+        s.saving = 0
+        s.notice = if sys(24, 0, p) < 0 { "Could not save this file." } else { "" }
+    }
+}
+fn update_chat(mut s: Model, c: std.json.Cursor, t: str) needs { Native } {
+    if t == "updateNewChat" {
+        let .Ok(row) = try c.field("chat") else { return }
+        let id = num(row, "id")
+        let i = chat_index(s, id)
+        if i == s.chats.len() { s.chats.push(Chat { id: id }) }
+        s.chats[i].name = field(row, "title")
+        s.chats[i].folded = lower(s.chats[i].name)
+        s.chats[i].marked = flag(row, "is_marked_as_unread")
+        s.chats[i].unread = num(row, "unread_count")
+        s.chats[i].seen = num(row, "last_read_outbox_message_id")
+        if (try row.field("type")) is .Ok(k) {
+            s.chats[i].user = num(k, "user_id")
+            s.chats[i].kind = if flag(k, "is_channel") { "Channel" } else if tag(k) == "chatTypePrivate" { "Private chat" } else { "Group" }
+        }
+        avatar(mut s.chats[i], row)
+        positions(mut s.chats[i], row)
+        last(mut s.chats[i], row)
+        s.dirty = true
+        return
+    }
+    let i = chat_index(s, num(c, "chat_id"))
+    if i == s.chats.len() { return }
+    if t == "updateChatPosition" {
+        if (try c.field("position")) is .Ok(p) { position(mut s.chats[i], p) }
+    } else if t == "updateChatLastMessage" || t == "updateChatDraftMessage" {
+        positions(mut s.chats[i], c)
+        if t == "updateChatLastMessage" { last(mut s.chats[i], c) }
+    } else if t == "updateChatTitle" { s.chats[i].name = field(c, "title"); s.chats[i].folded = lower(s.chats[i].name) }
+    else if t == "updateChatReadInbox" { s.chats[i].unread = num(c, "unread_count"); s.dirty = true; return }
+    else if t == "updateChatIsMarkedAsUnread" { s.chats[i].marked = flag(c, "is_marked_as_unread"); s.dirty = true; return }
+    else if t == "updateChatReadOutbox" { s.chats[i].seen = num(c, "last_read_outbox_message_id"); return }
+    else if t == "updateChatPhoto" { avatar(mut s.chats[i], c); return }
+    else { return }
+    s.dirty = true
+}
+fn received(mut s: Model, raw: str) needs { Native } {
+    let data = std.bytes.of_str(raw)
+    let c = std.json.Cursor.new(data)
+    let t = tag(c)
+    let extra = field(c, "@extra")
+    if extra == "forward" {
+        s.notice = "Could not forward this message."
+        if t == "messages" {
+            if (try c.field("messages")) is .Ok(items) {
+                let rows = items
+                if (rows.next_elem() ?? .None) is .Some(m) {
+                    if num(m, "id") != 0 { s.notice = "Forward requested." }
+                }
+            }
+        }
+        return
+    }
+    if extra == "block${s.profile}" {
+        s.notice = if t == "ok" { "Block list updated." } else { "Could not update block list." }
+        request("getUserFullInfo", "profile${s.profile}", ",\"user_id\":${s.profile}")
+        return
+    }
+    if extra.starts_with("options") {
+        if extra != "options${s.epoch}-${s.reacting}" { return }
+        if t == "availableReactions" { reaction_options(mut s, c); return }
+        s.reacting = 0
+    }
+    if t == "updateChatFolders" { folders(mut s, c); return }
+    if t == "updateCall" || t == "updateNewCallSignalingData" || t == "callId" { voice_packet(mut s, c, raw); return }
+    if t == "stickerSets" { sticker_sets(mut s, c); return }
+    if t == "updateUserFullInfo" && num(c, "user_id") == s.profile {
+        if (try c.field("user_full_info")) is .Ok(info) { profile_update(mut s, info) }
+        return
+    }
+    if t == "animations" || t == "stickers" || t == "stickerSet" { gallery_response(mut s, c); return }
+    if extra == "folder" && t != "error" { s.notice = "Folder updated."; return }
+    if t == "userFullInfo" && extra == "profile${s.profile}" { profile_update(mut s, c); return }
+    if t == "user" && extra == "person${s.profile}" {
+        update_person(mut s, c)
+        let i = user_index(s, s.profile)
+        if i < s.people.len() && s.people[i].photo > 0 && s.people[i].path.is_empty() {
+            request("downloadFile", "avatar", ",\"file_id\":${s.people[i].photo},\"priority\":3")
+        }
+        return
+    }
+    if t == "updateAuthorizationState" {
+        if (try c.field("authorization_state")) is .Ok(a) { auth(mut s, a) }
+        return
+    }
+    if t == "updateConnectionState" {
+        if (try c.field("state")) is .Ok(v) { s.connection = tag(v).replace("connectionState", "").replace("Ready", "Connected") }
+        return
+    }
+    if extra == "self" && t == "user" {
+        request("createPrivateChat", "lookup", ",\"user_id\":${num(c, "id")}")
+        return
+    }
+    if extra == "lookup" || extra == "self" {
+        s.lookup = false
+        if t == "chat" {
+            let i = chat_index(s, num(c, "id"))
+            if i < s.chats.len() { select_chat(mut s, i) }
+            else { s.notice = "Chat unavailable. Try again." }
+            return
+        }
+    }
+    if extra == "list${s.folder_seq}" || extra == "list" && s.folder_seq == 0 {
+        s.listing = false
+        if t == "error" && num(c, "code") == 404 { s.more_chats = false; return }
+    }
+    if extra == "page${s.epoch}" { s.loading = false }
+    if extra == "send${s.serial}" && s.pending {
+        s.pending = false
+        if t == "message" {
+            if s.editing != 0 { cancel_edit(mut s) }
+            else if s.sending == input(0) { set(0, "") }
+            clear_media(mut s)
+            s.reply = 0
+            s.scroll = 0
+            s.notice = ""
+            if !s.term.is_empty() { s.term = ""; s.search = false; reset_history(mut s) }
+            merge(mut s, c)
+        }
+        s.sending = ""
+    }
+    if t == "error" {
+        if extra == "preview" || extra == "opened" { return }
+        if extra == "signal" || extra == "dial" || extra == "answer" {
+            if s.voice.id != 0 { hangup(mut s) }
+            s.voice = Voice {}
+            s.notice = "Telegram could not connect this call."
+            return
+        }
+        if extra.starts_with("page") && extra != "page${s.epoch}" { return }
+        if extra == "avatar" || extra == "close" || extra == "view" { return }
+        if extra == "play" { s.play = 0 }
+        if extra == "file" { s.saving = 0 }
+        s.busy = false
+        let code = num(c, "code")
+        if code == 429 {
+            let delay = field(c, "message").replace("Too Many Requests: retry after ", "")
+            let seconds = std.num.parse_i64(delay) ?? 60
+            let wait = if seconds > 0 && seconds < 31536000 { seconds } else { 60i64 }
+            s.retry = clock() + wait * 1000
+            s.notice = "Rate limited. Try again after $wait seconds."
+        } else if extra == "auth" { s.notice = "Sign-in failed ($code). Check your details and retry." }
+        else if extra == "setup" { s.notice = "Setup failed ($code). Restart and check your API settings." }
+        else if extra == "lookup" { s.notice = "Could not open this username." }
+        else if extra == "send${s.serial}" { s.notice = "Send failed ($code). Your draft is still here." }
+        else { s.notice = "Telegram request failed ($code)." }
+        return
+    }
+    if t == "updateUser" {
+        let .Ok(u) = try c.field("user") else { return }
+        update_person(mut s, u)
+    } else if t == "updateNewChat" || t.starts_with("updateChat") { update_chat(mut s, c, t) }
+    else if t == "updateFile" { if (try c.field("file")) is .Ok(f) { downloaded(mut s, f) } }
+    else if t == "file" { downloaded(mut s, c) }
+    else if extra == "page${s.epoch}" && (t == "messages" || t == "foundChatMessages") {
+        let .Ok(items) = try c.field("messages") else { return }
+        let rows = items
+        let oldest = 0i64
+        loop {
+            let .Some(m) = rows.next_elem() ?? .None else { break }
+            oldest = num(m, "id")
+            merge(mut s, m)
+        }
+        if t == "foundChatMessages" { oldest = num(c, "next_from_message_id") }
+        s.more = oldest != 0 && oldest != s.cursor
+        s.cursor = oldest
+    } else if t == "updateNewMessage" || t == "updateMessageSendSucceeded" || t == "updateMessageSendFailed" {
+        let .Ok(m) = try c.field("message") else { return }
+        if s.active != num(m, "chat_id") || !s.term.is_empty() { return }
+        drop_post(mut s, num(c, "old_message_id"))
+        merge(mut s, m)
+        if t == "updateMessageSendFailed" { s.notice = "Delivery failed. Check the message before resending." }
+    } else if s.active != 0 && num(c, "chat_id") == s.active {
+        let i = post_index(s, num(c, "message_id"))
+        if t == "updateMessageInteractionInfo" && i < s.posts.len() { reactions(mut s.posts[i], c) }
+        else if t == "updateMessageContent" && i < s.posts.len() {
+            if (try c.field("new_content")) is .Ok(v) { content(mut s.posts[i], v) }
+        } else if t == "updateMessageEdited" && i < s.posts.len() { s.posts[i].edited = true }
+        else if t == "updateDeleteMessages" && !flag(c, "from_cache") {
+            let .Ok(ids) = try c.field("message_ids") else { return }
+            let rows = ids
+            loop {
+                let .Some(v) = rows.next_elem() ?? .None else { break }
+                drop_post(mut s, v.as_i64() ?? 0)
+            }
+        }
+    }
+}

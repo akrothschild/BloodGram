@@ -1,0 +1,14 @@
+Package {
+    name: "client"
+    version: "0.3.0"
+    deps: []
+    ffi: Ffi {
+        symbols: ["bg_*"]
+        windows: Link {
+            lib_dirs: ["native"]
+            libs: ["bg"]
+        }
+    }
+    entry: "client.main"
+}
+

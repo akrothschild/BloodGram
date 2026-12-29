@@ -1,0 +1,193 @@
+namespace client
+
+fn rank(c: Chat, filter: i64) -> i64 {
+    if filter > 0 {
+        for p in c.folders { if p.id == filter { return p.order } }
+        return 0
+    }
+    if filter == -1 && c.kind != "Private chat" { return 0 }
+    if filter == -2 && !c.marked && c.unread == 0 { return 0 }
+    c.order
+}
+fn folder_names(s: Model) -> str {
+    let names = ""
+    for folder in s.folders { names = "$names\n${folder.name.replace("\n", " ")}" }
+    move names
+}
+fn folder_title(s: Model) -> str {
+    for f in s.folders { if f.id == s.filter { return f.name.clone() } }
+    "Folders"
+}
+fn load_more(mut s: Model) needs { Native } {
+    s.listing = true
+    let list = if s.filter > 0 { ",\"chat_list\":{\"@type\":\"chatListFolder\",\"chat_folder_id\":${s.filter}}" } else { "" }
+    request("loadChats", "list${s.folder_seq}", ",\"limit\":60$list")
+}
+fn choose(mut s: Model, mode: i64) needs { Native } {
+    let old = s.filter
+    s.filter = mode
+    s.first = 0
+    s.dirty = true
+    if mode > 0 || old > 0 {
+        s.folder_seq = s.folder_seq + 1
+        s.more_chats = true
+        load_more(mut s)
+    }
+}
+fn folders(mut s: Model, c: std.json.Cursor) {
+    let .Ok(entries) = try c.field("chat_folders") else { return }
+    let items = entries
+    s.folders = []
+    let found = false
+    loop {
+        let .Some(folder) = items.next_elem() ?? .None else { break }
+        let .Ok(n) = try folder.field("name") else { continue }
+        let .Ok(t) = try n.field("text") else { continue }
+        let id = num(folder, "id")
+        if id == s.filter { found = true }
+        s.folders.push(Folder { id: id, name: field(t, "text") })
+    }
+    if s.filter > 0 && !found { s.filter = 0; s.dirty = true }
+}
+fn user_index(s: Model, id: i64) -> u64 {
+    for i in 0..s.people.len() { if s.people[i].id == id { return i } }
+    s.people.len()
+}
+fn update_person(mut s: Model, u: std.json.Cursor) {
+    let id = num(u, "id")
+    let name = "${field(u, "first_name")} ${field(u, "last_name")}"
+    let p = Person { id: id, name: name.trim() }
+    if (try u.field("usernames")) is .Ok(names) {
+        p.username = field(names, "editable_username")
+        if p.username.is_empty() {
+            if (try names.field("active_usernames")) is .Ok(list) {
+                let entries = list
+                if (entries.next_elem() ?? .None) is .Some(entry) { p.username = entry.as_str() ?? "" }
+            }
+        }
+    }
+    if (try u.field("profile_photo")) is .Ok(photo) {
+        if (try photo.field("small")) is .Ok(f) { p.photo = num(f, "id"); p.path = path(f) }
+    }
+    if (try u.field("type")) is .Ok(t) { p.bot = tag(t) == "userTypeBot" }
+    if (try u.field("status")) is .Ok(st) { p.status = tag(st).replace("userStatus", "") }
+    let index = user_index(s, id)
+    if index < s.people.len() { s.people[index] = move p } else { s.people.push(move p) }
+}
+fn show_person(mut s: Model, id: i64) needs { Native } {
+    s.details = true
+    s.profile = id
+    s.block_ready = false
+    s.bio = ""
+    s.callable = false
+    s.naming = false
+    s.picker = ""
+    if id == 0 { return }
+    request("getUser", "person$id", ",\"user_id\":$id")
+    request("getUserFullInfo", "profile$id", ",\"user_id\":$id")
+}
+fn profile_update(mut s: Model, c: std.json.Cursor) {
+    s.block_ready = true
+    s.blocked = false
+    if (try c.field("block_list")) is .Ok(list) { s.blocked = tag(list) == "blockListMain" }
+    s.callable = flag(c, "can_be_called")
+    if (try c.field("bio")) is .Ok(b) { s.bio = field(b, "text") }
+}
+fn chat_controls(mut s: Model, id: i64) needs { Native } {
+    if id == 41 && s.details && s.profile > 0 && s.block_ready {
+        let action = if s.blocked { "Unblock" } else { "Block" }
+        if sys(39, 0, "$action user ${s.profile} on Telegram\nCancel") == 1 {
+            let list = if s.blocked { "null" } else { "{\"@type\":\"blockListMain\"}" }
+            s.block_ready = false
+            request("setMessageSenderBlockList", "block${s.profile}", ",\"sender_id\":{\"@type\":\"messageSenderUser\",\"user_id\":${s.profile}},\"block_list\":$list")
+        }
+    } else if id == 31 {
+        if s.query.starts_with("@") { handle(mut s, 30) }
+        else if !s.rows.is_empty() { select_chat(mut s, s.rows[0]) }
+    } else if id >= 32 && id <= 34 { choose(mut s, 32 - id) }
+    else if id == 35 {
+        let pick = sys(39, 0, "All chats${folder_names(s)}")
+        if pick == 1 { choose(mut s, 0) }
+        else if pick > 1 && (pick - 2).to_u64() < s.folders.len() {
+            let mode = s.folders[(pick - 2).to_u64()].id
+            choose(mut s, mode)
+        }
+    } else if id == 36 && s.active != 0 {
+        let pick = sys(39, 0, "Create folder with this chat…${folder_names(s)}")
+        if pick == 1 { s.naming = true; s.search = false; set(1, "") }
+        else if pick > 1 && (pick - 2).to_u64() < s.folders.len() {
+            let folder = s.folders[(pick - 2).to_u64()].id
+            request("addChatToList", "folder", ",\"chat_id\":${s.active},\"chat_list\":{\"@type\":\"chatListFolder\",\"chat_folder_id\":$folder}")
+        }
+    } else if id == 37 && s.naming {
+        let name = input(1).trim()
+        if name.is_empty() { s.notice = "Enter a folder name."; return }
+        request("createChatFolder", "folder", ",\"folder\":{\"@type\":\"chatFolder\",\"name\":{\"@type\":\"chatFolderName\",\"text\":{\"@type\":\"formattedText\",\"text\":${std.json.encode(name)}}},\"color_id\":-1,\"included_chat_ids\":[${s.active}]}")
+        s.naming = false
+        set(1, "")
+    } else if id == 38 && s.profile != 0 && !s.pending {
+        s.lookup = true
+        request("createPrivateChat", "lookup", ",\"user_id\":${s.profile}")
+    } else if id == 39 { s.details = false; s.naming = false }
+}
+fn reactions(mut p: Post, c: std.json.Cursor) {
+    p.reactions = []
+    let .Ok(info) = try c.field("interaction_info") else { return }
+    let .Ok(all) = try info.field("reactions") else { return }
+    let .Ok(items) = try all.field("reactions") else { return }
+    let rows = items
+    loop {
+        let .Some(row) = rows.next_elem() ?? .None else { break }
+        let .Ok(kind) = try row.field("type") else { continue }
+        let emoji = if tag(kind) == "reactionTypePaid" { "★" } else if tag(kind) == "reactionTypeCustomEmoji" { "◇" } else { field(kind, "emoji") }
+        p.reactions.push(Reaction { emoji: move emoji, count: num(row, "total_count"), chosen: flag(row, "is_chosen"), custom: field(kind, "custom_emoji_id") })
+    }
+}
+fn apply_reaction(s: Model, p: Post, emoji: str, custom: str, chosen: bool) needs { Native } {
+    if emoji == "★" || emoji.is_empty() || clock() < s.retry { return }
+    let kind = if custom.is_empty() { "{\"@type\":\"reactionTypeEmoji\",\"emoji\":${std.json.encode(emoji)}}" }
+        else { "{\"@type\":\"reactionTypeCustomEmoji\",\"custom_emoji_id\":${std.json.encode(custom)}}" }
+    request(if chosen { "removeMessageReaction" } else { "addMessageReaction" }, "react", ",\"chat_id\":${s.active},\"message_id\":${p.id},\"reaction_type\":$kind")
+}
+fn react(mut s: Model, i: u64, slot: u64) needs { Native } {
+    if i >= s.posts.len() || clock() < s.retry { return }
+    let p = s.posts[i].clone()
+    s.reacting = 0
+    if slot < p.reactions.len() && slot < 9 {
+        let v = p.reactions[slot].clone()
+        apply_reaction(s, p, v.emoji, v.custom, v.chosen)
+    } else {
+        s.reacting = p.id
+        s.emoji_page = 0
+        s.options = []
+        request("getMessageAvailableReactions", "options${s.epoch}-${p.id}", ",\"chat_id\":${s.active},\"message_id\":${p.id},\"row_size\":8")
+    }
+}
+fn reaction_options(mut s: Model, c: std.json.Cursor) {
+    let groups: Vec<str> = ["top_reactions", "recent_reactions", "popular_reactions"]
+    for group in groups {
+        let .Ok(entries) = try c.field(group) else { continue }
+        let items = entries
+        loop {
+            let .Some(v) = items.next_elem() ?? .None else { break }
+            let .Ok(t) = try v.field("type") else { continue }
+            if flag(v, "needs_premium") || tag(t) != "reactionTypeEmoji" { continue }
+            let emoji = field(t, "emoji")
+            let seen = for known in s.options { if known == emoji { break true } } else { false }
+            if !seen { s.options.push(move emoji) }
+        }
+    }
+    if s.options.is_empty() { s.notice = "No standard reactions available for this message."; s.reacting = 0 }
+}
+fn pick_reaction(mut s: Model, id: i64) needs { Native } {
+    if id == 326 && s.emoji_page > 0 { s.emoji_page = s.emoji_page - 24; return }
+    if id == 327 && s.emoji_page + 24 < s.options.len() { s.emoji_page = s.emoji_page + 24; return }
+    let i = post_index(s, s.reacting)
+    let k = (id - 300).to_u64() + s.emoji_page
+    s.reacting = 0
+    if id >= 324 || i >= s.posts.len() || k >= s.options.len() { return }
+    let emoji = s.options[k].clone()
+    let chosen = false
+    for v in s.posts[i].reactions { if v.emoji == emoji { chosen = v.chosen } }
+    apply_reaction(s, s.posts[i], emoji, "", chosen)
+}

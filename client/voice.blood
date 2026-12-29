@@ -1,0 +1,98 @@
+namespace client
+
+pub struct Voice {
+    id: i64 = 0
+    peer: i64 = 0
+    phase: str = ""
+    outgoing: bool = false
+    accepted: bool = false
+    muted: bool = false
+    started: i64 = 0
+    emoji: str = ""
+    cancel: bool = false
+}
+fn hangup(mut s: Model) needs { Native } {
+    let _ = sys(43, 0, "")
+    if s.voice.id != 0 {
+        let duration = if s.voice.started == 0 { 0i64 } else { (clock() - s.voice.started) / 1000 }
+        request("discardCall", "hangup", ",\"call_id\":${s.voice.id},\"duration\":$duration,\"connection_id\":\"0\"")
+        s.voice = Voice {}
+    } else if s.voice.outgoing { s.voice.cancel = true; s.voice.phase = "Cancelling…" }
+}
+fn voice_action(mut s: Model, id: i64) needs { Native } {
+    if id == 72 { hangup(mut s); return }
+    if id == 73 && s.voice.started > 0 {
+        s.voice.muted = !s.voice.muted
+        let _ = sys(44, if s.voice.muted { 1 } else { 0 }, "")
+        return
+    }
+    if id == 70 && s.voice.phase.is_empty() && s.profile != 0 && s.callable {
+        let name = author(s, s.profile)
+        if sys(46, 0, name) != 1 { return }
+        let _ = sys(51, 0, "")
+        if sys(40, 0, "") == 0 { s.notice = "Voice engine unavailable."; return }
+        let proto = result()
+        s.voice = Voice { peer: s.profile, outgoing: true, phase: "Calling…", accepted: true }
+        request("createCall", "dial", ",\"user_id\":${s.profile},\"protocol\":$proto,\"is_video\":false")
+    } else if id == 71 && s.voice.phase == "Incoming call" {
+        if sys(40, 0, "") == 0 { s.notice = "Voice engine unavailable."; return }
+        let proto = result()
+        let _ = sys(51, 0, "")
+        s.voice.phase = "Connecting…"
+        s.voice.accepted = true
+        request("acceptCall", "answer", ",\"call_id\":${s.voice.id},\"protocol\":$proto")
+    }
+}
+fn voice_packet(mut s: Model, c: std.json.Cursor, raw: str) needs { Native } {
+    let t = tag(c)
+    if t == "updateNewCallSignalingData" {
+        if s.voice.id != 0 && num(c, "call_id") == s.voice.id { let _ = sys(42, s.voice.id, field(c, "data")) }
+        return
+    }
+    if t == "callId" && s.voice.outgoing {
+        s.voice.id = num(c, "id")
+        if s.voice.cancel { hangup(mut s) }
+        return
+    }
+    let .Ok(call) = try c.field("call") else { return }
+    let .Ok(state) = try call.field("state") else { return }
+    let id = num(call, "id")
+    let uid = num(call, "user_id")
+    let phase = tag(state)
+    if s.voice.id != 0 && id != s.voice.id { return }
+    if s.voice.peer != 0 && uid != s.voice.peer { return }
+    if phase == "callStateDiscarded" || phase == "callStateError" || phase == "callStateHangingUp" {
+        if s.voice.id == id {
+            let _ = sys(43, 0, "")
+            s.voice = Voice {}
+            s.notice = if phase == "callStateError" { "Call failed." } else { "Call ended." }
+        }
+        return
+    }
+    if flag(call, "is_outgoing") && !s.voice.outgoing { return }
+    if s.voice.id == 0 && phase != "callStatePending" && !s.voice.outgoing { return }
+    s.voice.id = id
+    s.voice.peer = uid
+    if s.voice.cancel { hangup(mut s); return }
+    if phase == "callStatePending" {
+        if !s.voice.accepted { s.voice.phase = if flag(call, "is_video") { "Video unsupported" } else { "Incoming call" } }
+        else if flag(state, "is_received") { s.voice.phase = "Ringing…" }
+    } else if phase == "callStateExchangingKeys" { s.voice.phase = "Connecting…" }
+    else if phase == "callStateReady" && s.voice.accepted && sys(45, 0, "") == 0 {
+        s.voice.phase = "Connecting…"
+        if (try state.field("emojis")) is .Ok(items) {
+            let rows = items
+            loop {
+                let .Some(e) = rows.next_elem() ?? .None else { break }
+                let v = e.as_str() ?? ""
+                s.voice.emoji = "${s.voice.emoji}$v"
+            }
+        }
+        if sys(41, id, raw) == 0 { hangup(mut s); s.notice = "Could not start voice audio." }
+    }
+}
+fn voice_tick(mut s: Model) needs { Native } {
+    let status = sys(45, 0, "")
+    if status < 0 { hangup(mut s); s.notice = "Voice connection or audio device failed." }
+    if status == 2 && s.voice.started == 0 { s.voice.started = clock(); s.voice.phase = "Connected" }
+}

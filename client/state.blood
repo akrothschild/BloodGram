@@ -1,0 +1,367 @@
+namespace client
+
+pub struct Chat {
+    id: i64 = 0
+    name: str = ""
+    folded: str = ""
+    kind: str = ""
+    last: str = ""
+    stamp: str = ""
+    order: i64 = 0
+    unread: i64 = 0
+    seen: i64 = 0
+    avatar: i64 = 0
+    path: str = ""
+    requested: bool = false
+    draft: str = ""
+    user: i64 = 0
+    marked: bool = false
+    folders: Vec<Place> = []
+}
+pub struct Post {
+    id: i64 = 0
+    body: str = ""
+    mine: bool = false
+    status: str = ""
+    stamp: str = ""
+    author: i64 = 0
+    file: i64 = 0
+    path: str = ""
+    reply: i64 = 0
+    edited: bool = false
+    plain: bool = false
+    savable: bool = false
+    clip: i32 = 0
+    origin: str = ""
+    asked: bool = false
+    reactions: Vec<Reaction> = []
+}
+@derive(Copy)
+pub struct Place { id: i64, order: i64 }
+pub struct Folder { id: i64, name: str }
+pub struct Reaction { emoji: str, count: i64, chosen: bool, custom: str = "" }
+pub struct Person { id: i64, name: str, username: str = "", photo: i64 = 0, path: str = "", status: str = "", bot: bool = false }
+pub struct Model {
+    stage: str = "setup"
+    notice: str = ""
+    connection: str = "Connecting…"
+    busy: bool = false
+    phone: bool = false
+    restart: bool = false
+    online: bool = false
+    expiry: i64 = 0
+    retry: i64 = 0
+    chats: Vec<Chat> = []
+    people: Vec<Person> = []
+    rows: Vec<u64> = []
+    posts: Vec<Post> = []
+    active: i64 = 0
+    lookup: bool = false
+    editing: i64 = 0
+
+    selected: u64 = 0
+    first: u64 = 0
+    scroll: i32 = 0
+    maximum: i32 = 0
+    details: bool = false
+    query: str = ""
+    search: bool = false
+    term: str = ""
+    epoch: i64 = 0
+    cursor: i64 = 0
+    loading: bool = false
+    more: bool = true
+    listing: bool = false
+    more_chats: bool = true
+    reply: i64 = 0
+    attach: str = ""
+    pending: bool = false
+    serial: i64 = 0
+    sending: str = ""
+    saving: i64 = 0
+    logout: bool = false
+    viewed: i64 = 0
+    dirty: bool = true
+    filter: i64 = 0
+    reacting: i64 = 0
+    options: Vec<str> = []
+    emoji_page: u64 = 0
+    folders: Vec<Folder> = []
+    naming: bool = false
+    profile: i64 = 0
+    blocked: bool = false
+    block_ready: bool = false
+    forwarding: i64 = 0
+    bio: str = ""
+    callable: bool = false
+    folder_seq: i64 = 0
+    picker: str = ""
+    gallery: Vec<Post> = []
+    tile: u64 = 0
+    clip: i32 = 0
+    asset: i64 = 0
+    encoding: bool = false
+    recording: bool = false
+    recorded_at: i64 = 0
+    packs: Vec<Folder> = []
+    play: i64 = 0
+    voice: Voice = Voice {}
+}
+
+fn field(c: std.json.Cursor, k: str) -> str { c.str_or(k, "") ?? "" }
+fn tag(c: std.json.Cursor) -> str { field(c, "@type") }
+fn flag(c: std.json.Cursor, k: str) -> bool { c.bool_or(k, false) ?? false }
+fn lower(v: str) -> str needs { Native } {
+    if sys(38, 0, v) == 0 { return "" }
+    result()
+}
+fn input(i: i64) -> str needs { Native } {
+    let _ = sys(15, i, "")
+    result()
+}
+fn set(i: i64, v: str) needs { Native } { let _ = sys(16, i, v) }
+fn clock() -> i64 needs { Native } { sys(23, 0, "") }
+fn stamp(t: i64) -> str needs { Native } {
+    if t == 0 { return "" }
+    let _ = sys(19, t, "")
+    result()
+}
+fn request(method: str, extra: str, args: str) needs { Native } {
+    let _ = sys(6, 0, "{\"@type\":\"$method\",\"@extra\":\"$extra\"$args}")
+}
+fn valid(id: str, hash: str) -> bool {
+    let n = std.num.parse_u64(id) ?? 0
+    if n == 0 || n > 2147483647 || hash.len() != 32 { return false }
+    for i in 0..hash.len() {
+        let c = hash.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+fn qr(mut s: Model) needs { Native } {
+    s.busy = true
+    s.notice = ""
+    s.phone = false
+    request("requestQrCodeAuthentication", "auth", ",\"other_user_ids\":[]")
+}
+fn auth(mut s: Model, a: std.json.Cursor) needs { Native } {
+    let kind = tag(a)
+    if s.stage == "WaitPhoneNumber" && kind != "authorizationStateWaitPhoneNumber" { s.phone = false }
+    s.busy = false
+    s.notice = ""
+    s.expiry = 0
+    let _ = sys(22, 0, "")
+    set(0, "")
+    set(1, "")
+    s.stage = kind.replace("authorizationState", "")
+    if s.stage == "WaitTdlibParameters" {
+        if sys(5, 0, "") == 0 { s.notice = "Cannot unlock the local profile. Check your Windows account." }
+        else { s.busy = true }
+    } else if s.stage == "WaitPhoneNumber" {
+        if !s.phone { qr(mut s) }
+    } else if s.stage == "WaitOtherDeviceConfirmation" {
+        s.phone = false
+        if sys(22, 0, field(a, "link")) > 0 { s.expiry = clock() + 30000 }
+        else { s.notice = "QR unavailable. Try your phone number." }
+    } else if s.stage == "Ready" {
+        s.listing = true
+        request("loadChats", "list", ",\"limit\":60")
+    } else if s.stage == "Closed" {
+        let _ = sys(43, 0, "")
+        let _ = sys(54, 0, "")
+        let _ = sys(8, 0, "")
+        let _ = sys(28, 0, "")
+        set(2, "")
+        let restart = s.restart
+        let phone = s.phone
+        s = Model { stage: "saved", phone: phone }
+        if restart { submit(mut s) }
+    }
+}
+fn submit(mut s: Model) needs { Native } {
+    if s.busy || clock() < s.retry { return }
+    s.notice = ""
+    let value = input(0)
+    if s.stage == "setup" || s.stage == "saved" {
+        if s.stage == "setup" {
+            let hash = input(1).trim()
+            if !valid(value.trim(), hash) { s.notice = "Enter a numeric API ID and a 32-character API hash."; return }
+            let id = std.num.parse_u64(value.trim()) ?? 0
+            if sys(3, 0, "\"api_id\":$id,\"api_hash\":\"$hash\"") == 0 { s.notice = "Windows could not save your app settings."; return }
+            set(0, "")
+            set(1, "")
+        }
+        s.busy = true
+        s.stage = "Starting"
+        s.online = sys(4, 0, "") > 0
+        return
+    }
+    if value.is_empty() { s.notice = "Complete the field to continue."; return }
+    let v = std.json.encode(value)
+    if s.phone && s.stage == "WaitPhoneNumber" { request("setAuthenticationPhoneNumber", "auth", ",\"phone_number\":$v") }
+    else if s.stage == "WaitCode" { request("checkAuthenticationCode", "auth", ",\"code\":$v") }
+    else if s.stage == "WaitPassword" { request("checkAuthenticationPassword", "auth", ",\"password\":$v") }
+    else if s.stage == "WaitEmailAddress" { request("setAuthenticationEmailAddress", "auth", ",\"email_address\":$v") }
+    else if s.stage == "WaitEmailCode" { request("checkAuthenticationEmailCode", "auth", ",\"code\":{\"@type\":\"emailAddressAuthenticationCode\",\"code\":$v}") }
+    else { return }
+    s.busy = true
+    set(0, "")
+}
+
+fn chat_index(s: Model, id: i64) -> u64 {
+    for i in 0..s.chats.len() { if s.chats[i].id == id { return i } }
+    s.chats.len()
+}
+fn post_index(s: Model, id: i64) -> u64 {
+    for i in 0..s.posts.len() { if s.posts[i].id == id { return i } }
+    s.posts.len()
+}
+fn position(mut c: Chat, p: std.json.Cursor) {
+    if (try p.field("list")) is .Ok(l) {
+        let rank = std.num.parse_i64(field(p, "order")) ?? 0
+        if tag(l) == "chatListMain" { c.order = rank }
+        if tag(l) == "chatListFolder" {
+            let id = num(l, "chat_folder_id")
+            for i in 0..c.folders.len() {
+                if c.folders[i].id == id { c.folders[i].order = rank; return }
+            }
+            c.folders.push(Place { id: id, order: rank })
+        }
+    }
+}
+fn positions(mut c: Chat, item: std.json.Cursor) {
+    if (try item.field("positions")) is .Ok(items) { let list = items
+        c.order = 0
+        c.folders = []
+        loop {
+            let .Some(p) = list.next_elem() ?? .None else { break }
+            position(mut c, p)
+        }
+    }
+}
+fn path(f: std.json.Cursor) -> str {
+    if (try f.field("local")) is .Ok(l) {
+        if flag(l, "is_downloading_completed") { return field(l, "path") }
+    }
+    ""
+}
+fn avatar(mut c: Chat, row: std.json.Cursor) {
+    c.avatar = 0
+    c.path = ""
+    c.requested = false
+    if (try row.field("photo")) is .Ok(p) {
+        if (try p.field("small")) is .Ok(f) { c.avatar = num(f, "id"); c.path = path(f) }
+    }
+}
+fn content(mut p: Post, c: std.json.Cursor) {
+    let t = tag(c)
+    p.plain = t == "messageText"
+    p.clip = 0
+    p.asked = false
+    p.file = 0
+    p.path = ""
+    p.body = t.replace("message", "")
+    if t == "messageText" {
+        if (try c.field("text")) is .Ok(v) { p.body = field(v, "text") }
+    } else {
+        if (try c.field("document")) is .Ok(d) {
+            p.body = "File   ·   ${field(d, "file_name")}"
+            if (try d.field("document")) is .Ok(f) { p.file = num(f, "id"); p.path = path(f) }
+        }
+        let media = if t == "messageVideo" { "video" } else if t == "messageAudio" { "audio" } else if t == "messageVoiceNote" { "voice_note" } else if t == "messageAnimation" { "animation" } else { "" }
+        if !media.is_empty() {
+            if (try c.field(media)) is .Ok(d) {
+                let duration = num(d, "duration")
+                if media == "voice_note" { p.clip = 5; p.body = "Voice message · ${duration}s" }
+                if media == "video" && duration > 0 && duration <= 60 { p.clip = 6 }
+                let key = if media == "voice_note" { "voice" } else { media.clone() }
+                if (try d.field(key)) is .Ok(f) { p.file = num(f, "id"); p.path = path(f) }
+                p.body = "${p.body}   ${field(d, "file_name")}"
+            }
+        }
+        if t == "messageAnimation" { p.clip = 1; p.body = "GIF" }
+        if (try c.field("video_note")) is .Ok(note) {
+            if (try note.field("video")) is .Ok(f) {
+                p.clip = 2
+                p.file = num(f, "id")
+                p.path = path(f)
+                p.body = "Video note   ·   ${num(note, "duration")}s"
+            }
+        }
+        if (try c.field("sticker")) is .Ok(sticker) {
+            p.body = "${field(sticker, "emoji")}   Sticker"
+            if (try sticker.field("sticker")) is .Ok(f) { p.clip = 3; p.file = num(f, "id"); p.path = path(f) }
+        }
+        if t == "messagePhoto" { p.clip = 4 }
+        if t == "messageSticker" {
+            if (try c.field("sticker")) is .Ok(st) {
+                if (try st.field("format")) is .Ok(fmt) { if tag(fmt) == "stickerFormatWebp" { p.clip = 7 } }
+            }
+        }
+        if (try c.field("photo")) is .Ok(photo) {
+            if (try photo.field("sizes")) is .Ok(items) { let sizes = items
+                loop {
+                    let .Some(size) = sizes.next_elem() ?? .None else { break }
+                    if (try size.field("photo")) is .Ok(f) { p.file = num(f, "id"); p.path = path(f) }
+                }
+            }
+        }
+        if flag(c, "is_secret") || flag(c, "has_spoiler") { p.clip = 0; p.file = 0; p.path = "" }
+        if (try c.field("caption")) is .Ok(v) { p.body = "${p.body}  ${field(v, "text")}" }
+    }
+}
+fn last(mut c: Chat, item: std.json.Cursor) needs { Native } {
+    c.last = ""
+    c.stamp = ""
+    if (try item.field("last_message")) is .Ok(m) {
+        if (try m.field("content")) is .Ok(v) {
+            let post = Post {}
+            content(mut post, v)
+            c.last = post.body.replace("\n", " ")
+            c.stamp = stamp(num(m, "date"))
+        }
+    }
+}
+fn drop_post(mut s: Model, id: i64) {
+    let i = post_index(s, id)
+    if i < s.posts.len() { if (try s.posts.remove(i)) is .Err(_) { return } }
+    if s.reply == id { s.reply = 0 }
+}
+fn merge(mut s: Model, m: std.json.Cursor) needs { Native } {
+    if num(m, "chat_id") != s.active { return }
+    let id = num(m, "id")
+    if id == 0 { return }
+    let p = Post { id: id, mine: flag(m, "is_outgoing"), stamp: stamp(num(m, "date")), edited: num(m, "edit_date") > 0 }
+    p.savable = flag(m, "can_be_saved")
+    if (try m.field("sending_state")) is .Ok(st) {
+        if tag(st) == "messageSendingStateFailed" { p.status = "Failed" }
+        else if tag(st) == "messageSendingStatePending" { p.status = "Sending…" }
+    }
+    if (try m.field("sender_id")) is .Ok(sender) { p.author = num(sender, "user_id") }
+    if (try m.field("reply_to")) is .Ok(reply) { p.reply = num(reply, "message_id") }
+    if (try m.field("content")) is .Ok(c) { content(mut p, c) }
+    if (try m.field("forward_info")) is .Ok(info) {
+        p.origin = "Forwarded message"
+        if (try info.field("origin")) is .Ok(origin) {
+            let channel = num(origin, "chat_id")
+            let source = chat_index(s, channel)
+            if channel != 0 && source < s.chats.len() { p.origin = "Forwarded from ${s.chats[source].name}" }
+            else if tag(origin) == "messageOriginChannel" { p.origin = "Forwarded from channel" }
+        }
+    }
+    reactions(mut p, m)
+    let i = post_index(s, id)
+    if i < s.posts.len() { s.posts[i] = move p; return }
+    s.posts.push(move p)
+    let j = i
+    while j > 0 && s.posts[j - 1].id < id {
+        let tmp = s.posts[j - 1].clone()
+        s.posts[j - 1] = s.posts[j].clone()
+        s.posts[j] = move tmp
+        j = j - 1
+    }
+}
+
+
+
+

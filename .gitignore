@@ -1,0 +1,14 @@
+.tools/
+dist/
+client/native/
+*.obj
+*.pdb
+*.bin
+*.log
+db/
+files/
+.env
+release/
+release-media/
+BloodGram-Handoff.md
+packages/

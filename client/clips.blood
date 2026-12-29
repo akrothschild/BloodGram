@@ -1,0 +1,143 @@
+namespace client
+
+fn clear_media(mut s: Model) needs { Native } {
+    if s.clip > 0 { let _ = sys(51, 0, "") }
+    s.asset = 0
+    s.clip = 0
+    s.attach = ""
+    s.picker = ""
+}
+fn show_gallery(mut s: Model, kind: str) needs { Native } {
+    s.tile = 0
+    s.gallery = []
+    s.picker = kind.clone()
+    s.search = false
+    s.details = false
+    s.naming = false
+    if s.packs.is_empty() { request("getInstalledStickerSets", "packs", ",\"sticker_type\":{\"@type\":\"stickerTypeRegular\"}") }
+    if kind == "GIFs" { request("getSavedAnimations", "GIFs", "") }
+    else if kind == "Favorites" { request("getFavoriteStickers", "Favorites", "") }
+    else { request("getRecentStickers", "Stickers", ",\"is_attached\":false") }
+}
+fn gallery_response(mut s: Model, c: std.json.Cursor) {
+    if field(c, "@extra") != s.picker { return }
+    let gif = tag(c) == "animations"
+    let .Ok(entries) = try c.field(if gif { "animations" } else { "stickers" }) else { return }
+    let items = entries
+    s.gallery = []
+    loop {
+        let .Some(v) = items.next_elem() ?? .None else { break }
+        let .Ok(f) = try v.field(if gif { "animation" } else { "sticker" }) else { continue }
+        s.gallery.push(Post { clip: if gif { 1 } else { 3 }, file: num(f, "id"), path: path(f), body: if gif { "GIF" } else { field(v, "emoji") } })
+    }
+}
+fn media_name(k: i32) -> str {
+    if k == 1 { "GIF" } else if k == 2 { "Video note" } else if k == 3 { "Sticker" } else if k == 5 { "voice message" } else if k == 4 { "photo" } else { "File" }
+}
+fn media_body(s: Model, text: str) -> str {
+    let source = if s.asset > 0 { "{\"@type\":\"inputFileId\",\"id\":${s.asset}}" }
+        else { "{\"@type\":\"inputFileLocal\",\"path\":${std.json.encode(s.attach)}}" }
+    if s.clip == 1 { "{\"@type\":\"inputMessageAnimation\",\"animation\":{\"@type\":\"inputAnimation\",\"animation\":$source},\"caption\":$text}" }
+    else if s.clip == 2 { "{\"@type\":\"inputMessageVideoNote\",\"video_note\":{\"@type\":\"inputVideoNote\",\"length\":384,\"video_note\":$source}}" }
+    else if s.clip == 3 { "{\"@type\":\"inputMessageSticker\",\"sticker\":{\"@type\":\"inputSticker\",\"sticker\":$source}}" }
+    else { "{\"@type\":\"inputMessageDocument\",\"document\":{\"@type\":\"inputDocument\",\"document\":$source},\"caption\":$text}" }
+}
+fn media_actions(mut s: Model, id: i64) needs { Native } {
+    if id == 67 && s.recording { let _ = sys(57, 0, ""); s.notice = "Finishing recording…"; return }
+    if s.pending || s.editing != 0 || s.encoding { return }
+    if id == 68 && !s.attach.is_empty() && s.asset == 0 && s.clip != 0 { let _ = sys(50, s.clip.to_i64(), s.attach); return }
+    if id == 28 {
+        let option = sys(39, 0, "Attach document…\nGIF from file · first 30 seconds…\nRound video · center crop, first 60 seconds…\nSticker file · WebP, TGS or WebM…\nRecord video note with camera and microphone…")
+        if option == 5 {
+            if !s.voice.phase.is_empty() { s.notice = "Finish your call before recording."; return }
+            let _ = sys(51, 0, "")
+            if sys(56, 2, "") == 1 {
+                clear_media(mut s)
+                s.clip = 2
+                s.encoding = true
+                s.recording = true
+                s.details = false
+                s.search = false
+                s.naming = false
+                s.recorded_at = clock()
+                s.notice = "Recording camera and microphone"
+            } else { s.notice = "Recording cancelled or device unavailable." }
+            return
+        }
+        if option == 0 || sys(17, 0, "") == 0 { return }
+        let file = result()
+        clear_media(mut s)
+        s.clip = option.to_i32() - 1
+        if s.clip == 1 || s.clip == 2 {
+            s.picker = ""
+            if sys(52, s.clip.to_i64(), file) == 1 { s.encoding = true; s.notice = "Preparing media locally…" }
+            else { clear_media(mut s); s.notice = "Cannot prepare this video." }
+        } else { s.attach = file.clone() }
+    } else if id == 60 { show_gallery(mut s, "GIFs") }
+    else if id == 61 { show_gallery(mut s, "Stickers") }
+    else if id == 62 { show_gallery(mut s, "Favorites") }
+    else if id == 63 { s.picker = "" }
+    else if id == 64 && s.tile >= 6 { s.tile = s.tile - 6 }
+    else if id == 65 && s.tile + 6 < s.gallery.len() { s.tile = s.tile + 6 }
+    else if id == 66 {
+        if s.packs.is_empty() { s.notice = "No installed sticker packs found."; return }
+        let menu = ""
+        for pack in s.packs { menu = "$menu${pack.name.replace("\n", " ")}\n" }
+        let pick = sys(39, 0, menu)
+        if pick <= 0 || pick.to_u64() > s.packs.len() { return }
+        s.picker = "Pack${s.packs[pick.to_u64() - 1].id}"
+        s.tile = 0
+        s.gallery = []
+        request("getStickerSet", s.picker, ",\"set_id\":\"${s.packs[pick.to_u64() - 1].id}\"")
+    }
+    else if id >= 200 && id < 206 {
+        let i = s.tile + (id - 200).to_u64()
+        if i >= s.gallery.len() { return }
+        s.clip = s.gallery[i].clip
+        s.asset = s.gallery[i].file
+        s.attach = s.gallery[i].body.clone()
+        s.picker = ""
+        s.notice = "Selected. Press Send to confirm."
+    }
+}
+fn ensure_file(mut p: Post) needs { Native } {
+    if p.file > 0 && !p.asked && p.path.is_empty() {
+        p.asked = true
+        request("downloadFile", "preview", ",\"file_id\":${p.file},\"priority\":4")
+    }
+}
+fn play_clip(mut s: Model, index: u64) needs { Native } {
+    if index >= s.posts.len() { return }
+    let p = s.posts[index].clone()
+    if p.path.is_empty() {
+        s.play = p.file
+        s.notice = "Downloading ${media_name(p.clip)}…"
+        request("downloadFile", "play", ",\"file_id\":${p.file},\"priority\":12,\"synchronous\":true")
+    } else {
+        if p.clip == 4 || p.clip == 7 { return }
+        let _ = sys(50, p.clip.to_i64(), p.path)
+        if p.clip == 2 || p.clip == 5 { request("openMessageContent", "opened", ",\"chat_id\":${s.active},\"message_id\":${p.id}") }
+    }
+}
+fn media_tick(mut s: Model) needs { Native } {
+    if !s.encoding { return }
+    let state = sys(53, 0, "")
+    if state == 1 { return }
+    s.encoding = false
+    s.recording = false
+    if state == 2 {
+        s.attach = result()
+        s.notice = "Ready. Press Send to confirm."
+    } else { clear_media(mut s); s.notice = "Cannot convert this media. Try a different file." }
+}
+
+fn sticker_sets(mut s: Model, c: std.json.Cursor) {
+    let .Ok(entries) = try c.field("sets") else { return }
+    let items = entries
+    s.packs = []
+    loop {
+        let .Some(v) = items.next_elem() ?? .None else { break }
+        let id = std.num.parse_i64(field(v, "id")) ?? 0
+        if id != 0 { s.packs.push(Folder { id: id, name: field(v, "title") }) }
+    }
+}

@@ -1,0 +1,389 @@
+namespace client
+
+priv const INK: i32 = 0xf6f5f8
+priv const SOFT: i32 = 0xa39fac
+priv const BG: i32 = 0x0e0e13
+priv const PANEL: i32 = 0x16161d
+priv const LINE: i32 = 0x292931
+priv const RED: i32 = 0xbc2340
+priv const PINK: i32 = 0xff7188
+
+fn paint(k: i32, x: i32, y: i32, w: i32, h: i32, color: i32, size: i32, id: i32, text: str) -> i32 needs { Native } {
+    Native.draw(k, x, y, w, h, color, size, id, std.bytes.of_str(text), text.len())
+}
+fn box(x: i32, y: i32, w: i32, h: i32, color: i32, radius: i32, id: i32) needs { Native } {
+    let _ = paint(0, x, y, w, h, color, radius, id, "")
+}
+fn label(x: i32, y: i32, w: i32, v: str, color: i32, size: i32) needs { Native } {
+    let _ = paint(1, x, y, w, 24, color, size, 0, v)
+}
+fn center(x: i32, y: i32, w: i32, v: str, color: i32, size: i32) needs { Native } {
+    let _ = paint(2, x, y, w, 40, color, size, 0, v)
+}
+fn btn(x: i32, y: i32, w: i32, v: str, color: i32, id: i32) needs { Native } {
+    let _ = paint(3, x, y, w, 42, color, -15, id, v)
+}
+fn edit(x: i32, y: i32, w: i32, id: i32, mask: bool) needs { Native } {
+    let _ = paint(4, x, y, w, 44, 0, if mask { 1 } else { 0 }, id, "")
+}
+fn logo(x: i32, y: i32, size: i32) needs { Native } {
+    let _ = paint(5, x, y, size, size, 0, 0, 0, "")
+}
+fn welcome(s: Model, w: i32, h: i32) -> i64 needs { Native } {
+    let x = w / 2 - 184
+    let y = h / 2 - 275
+    box(x - 45, y - 17, 458, 584, LINE, 23, 0)
+    box(x - 44, y - 16, 456, 582, PANEL, 22, 0)
+    logo(x + 152, y + 9, 64)
+    center(x, y + 77, 368, "BloodGram", INK, -32)
+    let submit_id = if s.busy { 0 } else { 10 }
+    if s.stage == "setup" {
+        center(x, y + 118, 368, "Connect your Telegram application", SOFT, 16)
+        label(x, y + 185, 368, "API ID", INK, -14)
+        edit(x, y + 214, 368, 0, false)
+        label(x, y + 276, 368, "API hash", INK, -14)
+        edit(x, y + 305, 368, 1, true)
+        btn(x, y + 388, 368, "Save and connect", RED, submit_id)
+        btn(x, y + 442, 368, "Get API credentials  ↗", LINE, 11)
+        center(x - 20, y + 499, 408, "Stored locally with Windows account protection", SOFT, 14)
+    } else if s.stage == "saved" {
+        center(x, y + 135, 368, "Your Telegram application is configured", SOFT, 16)
+        btn(x, y + 244, 368, "Connect to Telegram", RED, 10)
+        btn(x, y + 299, 368, "Change API settings", LINE, 12)
+    } else if (s.stage == "WaitPhoneNumber" || s.stage == "WaitOtherDeviceConfirmation") && !s.phone {
+        center(x, y + 119, 368, "Telegram  /  Settings  /  Devices  /  Link Desktop", SOFT, 15)
+        if s.expiry > 0 { let _ = paint(6, x + 65, y + 166, 238, 238, 0, 0, 0, "") }
+        else if !s.busy { btn(x, y + 247, 368, "Refresh QR code", RED, 14) }
+        else { center(x, y + 247, 368, "Requesting QR code…", SOFT, 16) }
+        btn(x, y + 440, 368, "Use phone number", LINE, if s.busy { 0 } else { 13 })
+        return 0
+    } else {
+        let prompt = if s.phone && s.stage == "WaitPhoneNumber" { "Phone number with country code" }
+            else if s.stage == "WaitCode" { "Telegram login code" }
+            else if s.stage == "WaitPassword" { "Two-step verification password" }
+            else if s.stage == "WaitEmailAddress" { "Your sign-in email address" }
+            else if s.stage == "WaitEmailCode" { "Code sent to your email" } else { "" }
+        if !prompt.is_empty() {
+            center(x, y + 135, 368, "Sign in to Telegram", SOFT, 16)
+            label(x, y + 225, 368, prompt, INK, -15)
+            edit(x, y + 254, 368, 0, s.stage == "WaitPassword" || s.stage == "WaitCode" || s.stage == "WaitEmailCode")
+            btn(x, y + 320, 368, if s.busy { "Checking…" } else { "Continue" }, RED, submit_id)
+            if s.phone { btn(x, y + 375, 368, "Use QR code", LINE, if s.busy { 0 } else { 14 }) }
+        } else {
+            center(x, y + 223, 368, s.connection, PINK, -17)
+            center(x, y + 270, 368, s.stage, INK, 16)
+            if s.stage.starts_with("Wait") && s.stage != "WaitTdlibParameters" {
+                center(x, y + 320, 368, "This verification step is not supported yet.", SOFT, 15)
+            }
+            return 0
+        }
+    }
+    submit_id.to_i64()
+}
+fn arrange(mut s: Model) {
+    if !s.dirty { return }
+    s.dirty = false
+    s.rows = []
+    for i in 0..s.chats.len() {
+        if rank(s.chats[i], s.filter) <= 0 || !s.query.is_empty() && !s.chats[i].folded.contains(s.query) { continue }
+        let j = s.rows.len()
+        s.rows.push(i)
+        while j > 0 && rank(s.chats[s.rows[j - 1]], s.filter) < rank(s.chats[i], s.filter) {
+            s.rows[j] = s.rows[j - 1]
+            j = j - 1
+        }
+        s.rows[j] = i
+    }
+    if s.first >= s.rows.len() { s.first = 0 }
+}
+fn sidebar(mut s: Model, h: i32) needs { Native } {
+    arrange(mut s)
+    box(0, 0, 308, h, PANEL, 0, 0)
+    logo(17, 16, 32)
+    label(59, 20, 140, "BloodGram", INK, -21)
+    label(196, 21, 100, s.connection, PINK, 13)
+    label(16, 57, 275, "Search chats or open @username", SOFT, 14)
+    edit(15, 85, if s.query.starts_with("@") { 191 } else { 278 }, 2, false)
+    if s.query.starts_with("@") { btn(214, 86, 79, "Open", LINE, 30) }
+    tab(12, 139, 43, "All", s.filter == 0, 32)
+    tab(59, 139, 76, "Personal", s.filter == -1, 33)
+    tab(139, 139, 69, "Unread", s.filter == -2, 34)
+    tab(212, 139, 84, folder_title(s), s.filter > 0, 35)
+    let y = 184i32
+    if !s.voice.phase.is_empty() { call_bar(s); y = 308 }
+    for j in s.first..s.rows.len() {
+        if y + 70 > h - 105 { break }
+        let i = s.rows[j]
+        let c = s.chats[i].clone()
+        box(8, y, 292, 68, if c.id == s.active { 0x40202c } else { PANEL }, 12, 1000 + i.to_i32())
+        box(18, y + 12, 44, 44, 0x542a39, 22, 0)
+        if !c.path.is_empty() { let _ = paint(7, 18, y + 12, 44, 44, 0, 0, 0, c.path) }
+        else {
+            center(18, y + 14, 44, "◆", PINK, 17)
+            if c.avatar != 0 && !c.requested {
+                s.chats[i].requested = true
+                request("downloadFile", "avatar", ",\"file_id\":${c.avatar},\"priority\":1")
+            }
+        }
+        label(74, y + 9, 158, c.name, INK, -16)
+        label(233, y + 9, 61, c.stamp, SOFT, 12)
+        label(74, y + 34, 178, c.last, SOFT, 14)
+        if c.unread > 0 || c.marked {
+            box(255, y + 34, 36, 24, RED, 12, 0)
+            center(255, y + 26, 36, if c.unread > 0 { "${c.unread}" } else { "•" }, INK, -12)
+        }
+        y = y + 70
+    }
+    if s.rows.is_empty() { center(0, y + 8, 308, if s.listing { "Loading chats…" } else { "No matching chats" }, SOFT, 15) }
+    btn(14, h - 103, 280, "Saved Messages", LINE, 40)
+    btn(14, h - 55, 144, if s.listing { "Loading…" } else if s.more_chats { "Load more" } else { "Back to top" }, LINE, 21)
+    btn(168, h - 55, 126, if s.logout { "Confirm logout" } else { "Log out" }, if s.logout { RED } else { LINE }, 22)
+}
+fn author(s: Model, id: i64) -> str {
+    for p in s.people { if p.id == id { return p.name.clone() } }
+    if s.chats.is_empty() { "Telegram user" } else { s.chats[s.selected].name.clone() }
+}
+fn history(mut s: Model, right: i32, bottom: i32) needs { Native } {
+    let top = if s.search { 138i32 } else { 80i32 }
+    let limit = (right - 340) * 4 / 5
+    let _ = paint(8, 308, top, right - 308, bottom - top, 0, 0, 0, "")
+    let y = bottom + s.scroll
+    for i in 0..s.posts.len() {
+        let p = s.posts[i].clone()
+        let measured = paint(12, 0, 0, limit, 20000, INK, 16, 0, p.body) + 32
+        let width = if measured > limit || p.reply != 0 { limit } else if measured < 260 { 260i32 } else { measured }
+        let x = if p.mine { right - width - 18 } else { 326i32 }
+        let th = paint(11, 0, 0, width - 30, 20000, INK, 16, 0, p.body)
+        let header = if p.reply != 0 { 53i32 } else { 30i32 }
+        let offset = if p.origin.is_empty() { header } else { header + 24 }
+        let media = if p.clip == 5 { 48i32 } else if p.clip > 0 { 204i32 } else { 0i32 }
+        let across = (width - 22) / 69
+        let count = if p.reactions.len() > 9 { 9i32 } else { p.reactions.len().to_i32() }
+        let chips = ((count + across - 1) / across) * 31
+        let size = th + offset + 35 + media + chips
+        y = y - size - 9
+        if y >= bottom || y + size < top { continue }
+        box(x, y, width, size, if p.mine { 0x49202e } else { 0x212129 }, 14, 5000000 + i.to_i32())
+        if p.author != 0 && y >= top && y + 30 <= bottom {
+            box(x + 9, y + 4, width - 110, 22, if p.mine { 0x49202e } else { 0x212129 }, 6, 10000000 + i.to_i32())
+        }
+        label(x + 14, y + 5, width - 110, if p.mine { "You" } else { author(s, p.author) }, PINK, -13)
+        if p.reply != 0 {
+            let j = post_index(s, p.reply)
+            label(x + 14, y + 27, width - 28, if j < s.posts.len() { "↳  ${s.posts[j].body}" } else { "↳  Reply" }, SOFT, 13)
+        }
+        if !p.origin.is_empty() { label(x + 14, y + header, width - 28, p.origin, PINK, 13) }
+        if p.clip == 5 {
+            let on = !p.path.is_empty() && sys(59, 0, p.path) == 1
+            btn(x + 14, y + offset, width - 28, if on { "Stop voice message" } else if s.play == p.file { "Downloading…" } else { "▶   Play voice message" }, LINE, 20000000 + i.to_i32())
+        } else if media > 0 {
+            let at = y + offset
+            let left = x + (width - 192) / 2
+            let button = if at >= top && at + 192 <= bottom { 20000000 + i.to_i32() } else { 0i32 }
+            ensure_file(mut s.posts[i])
+            box(left, at, 192, 192, BG, if p.clip == 2 { 96 } else { 10 }, button)
+            let state = paint(13, left, at, 192, 192, 0, p.clip + 10, button, p.path)
+            if state == 0 { center(left, at + 77, 192, "Loading media…", INK, -14) }
+            else if state == 2 {
+                box(left + 73, at + 155, 46, 25, PANEL, 10, 0)
+                center(left + 73, at + 148, 46, "Stop", INK, -12)
+            } else if state == 1 && (p.clip == 2 || p.clip == 6) {
+                box(left + 77, at + 77, 38, 38, PANEL, 19, 0)
+                center(left + 77, at + 76, 38, "▶", INK, 16)
+            }
+        }
+        let _ = paint(10, x + 14, y + offset + media, width - 30, th + 2, INK, 16, 0, p.body)
+        for j in 0..count.to_u64() {
+            let a = p.reactions[j].clone()
+            let left = x + 13 + (j.to_i32() % across) * 69
+            let at = y + size - 31 - chips + (j.to_i32() / across) * 31
+            if at >= top && at + 26 < bottom {
+                box(left, at, 65, 26, if a.chosen { RED } else { 0x34343f }, 13, 30000000 + i.to_i32() * 10 + j.to_i32())
+                center(left, at - 7, 65, "${a.emoji}  ${a.count}", INK, 14)
+            }
+        }
+        let status = if !p.status.is_empty() { p.status.clone() } else if p.mine && p.id <= s.chats[s.selected].seen { "Read" } else if p.mine { "Sent" } else { "" }
+        let changed = if p.edited { "edited" } else { "" }
+        label(x + 14, y + size - 29, width - 137, "${p.stamp}   $status  $changed", SOFT, 12)
+        if y + size > top + 26 && y + size <= bottom {
+            box(x + width - 116, y + size - 28, 48, 23, LINE, 7, 30000009 + i.to_i32() * 10)
+            center(x + width - 116, y + size - 37, 48, "♡ +", INK, 14)
+            box(x + width - 64, y + size - 28, 57, 23, LINE, 7, 1000000 + i.to_i32() * 2)
+            center(x + width - 64, y + size - 37, 57, "Reply", INK, 12)
+        }
+        if p.savable && p.file > 0 && y >= top && y + 30 < bottom {
+            box(x + width - 64, y + 4, 57, 23, LINE, 7, 1000001 + i.to_i32() * 2)
+            center(x + width - 64, y - 5, 57, "Save", INK, 12)
+        }
+    }
+    let _ = paint(9, 0, 0, 0, 0, 0, 0, 0, "")
+    s.maximum = s.scroll + top - y + 60
+    if s.maximum < 0 { s.maximum = 0 }
+    if s.scroll > s.maximum { s.scroll = s.maximum }
+    if y >= top + 54 && (s.loading || s.more) { btn((308 + right) / 2 - 82, top + 5, 164, if s.loading { "Loading…" } else { "Older messages" }, LINE, 24) }
+    if s.posts.is_empty() && !s.loading { center(308, bottom / 2, right - 308, "No messages here", SOFT, 16) }
+}
+fn conversation(mut s: Model, w: i32, h: i32) -> i64 needs { Native } {
+    sidebar(mut s, h)
+    if s.active == 0 {
+        logo((w + 308) / 2 - 32, h / 2 - 70, 64)
+        center(308, h / 2, w - 308, "Choose a conversation", INK, -22)
+        return 0
+    }
+    let c = s.chats[s.selected].clone()
+    let r = if s.details && w > 1040 { w - 242 } else { w }
+    box(309, 0, r - 309, 71, PANEL, 0, 0)
+    box(318, 7, r - 513, 57, PANEL, 10, 26)
+    label(330, 11, r - 521, c.name, INK, -19)
+    label(330, 36, r - 521, c.kind, SOFT, 14)
+    btn(r - 187, 14, 86, if s.search { "Close" } else { "Search" }, LINE, 25)
+    btn(r - 92, 14, 78, if s.details { "Close" } else if c.user > 0 { "Profile" } else { "Info" }, LINE, if s.details { 39 } else { 26 })
+    if s.details {
+        let x = if r == w { r - 242 } else { r }
+        if r == w {
+            box(x, 71, 242, h - 71, PANEL, 0, 0)
+        } else { box(x, 0, 242, h, PANEL, 0, 0) }
+        profile_panel(s, x, c)
+        if r == w { return if s.naming { 37 } else { 0 } }
+    }
+    if s.search {
+        edit(326, 80, r - 434, 1, false)
+        btn(r - 96, 81, 80, "Find", RED, 27)
+    }
+    let context = s.asset != 0 || s.editing != 0 || s.reply != 0 || !s.attach.is_empty()
+    if s.recording {
+        center(308, h / 2 - 60, r - 308, "●   Recording camera and microphone", PINK, -19)
+        center(308, h / 2 - 15, r - 308, "${(clock() - s.recorded_at) / 1000}s   /   60s", INK, -20)
+        btn((r + 308) / 2 - 90, h / 2 + 46, 180, "Stop recording", RED, 67)
+        return 0
+    }
+    let base = h - if context { 165i32 } else { 95i32 }
+    if s.reacting != 0 {
+        history(mut s, r, base - 197)
+        emoji_panel(s, r, base)
+    }
+    else if s.picker.is_empty() { history(mut s, r, base) }
+    else { gallery_view(mut s, r, h) }
+    if context {
+        let j = post_index(s, s.reply)
+        let title = if s.editing != 0 { "Editing message" } else if s.clip > 0 { "${media_name(s.clip)}   ·   ${s.attach}" } else if !s.attach.is_empty() { "File   ·   ${s.attach}" } else if j < s.posts.len() { "Reply   ·   ${s.posts[j].body}" } else { "Reply" }
+        if s.clip > 0 && s.asset == 0 {
+            let state = paint(13, 332, h - 156, 56, 56, 0, s.clip, 68, s.attach)
+            btn(400, h - 137, 108, if state == 2 { "Stop" } else { "Preview" }, LINE, 68)
+            label(519, h - 129, r - 631, media_name(s.clip), PINK, 14)
+        } else { label(328, h - 128, r - 450, title, PINK, 14) }
+        btn(r - 100, h - 136, 84, "Clear", LINE, 90)
+    }
+    btn(321, h - 60, 40, "+", LINE, 28)
+    btn(366, h - 60, 50, "GIF", LINE, 60)
+    btn(421, h - 60, 74, "Stickers", LINE, 61)
+    edit(502, h - 61, r - 608, 0, false)
+    btn(r - 97, h - 60, 81, if s.pending { "…" } else if s.editing != 0 { "Save" } else { "Send" }, RED, 29)
+    if s.naming { 37 } else if s.search { 27 } else { 29 }
+}
+fn draw(mut s: Model) -> i64 needs { Native } {
+    let w = sys(12, 0, "").to_i32()
+    let h = sys(13, 0, "").to_i32()
+    box(0, 0, w, h, BG, 0, 0)
+    let id = if s.stage == "Ready" { conversation(mut s, w, h) } else { welcome(s, w, h) }
+    if !s.notice.is_empty() {
+        if s.stage == "Ready" { label(327, h - 90, w - 355, s.notice, PINK, 14) }
+        else { center(0, h / 2 + 253, w, s.notice, PINK, 14) }
+    }
+    sys(14, id, "")
+}
+
+fn tab(x: i32, y: i32, w: i32, text: str, selected: bool, key: i32) needs { Native } {
+    box(x, y, w, 33, if selected { 0x512031 } else { LINE }, 10, key)
+    center(x, y - 4, w, text, if selected { PINK } else { INK }, -14)
+}
+fn call_bar(s: Model) needs { Native } {
+    box(10, 184, 288, 116, 0x3e1c2a, 14, 0)
+    let name = user_index(s, s.voice.peer)
+    label(22, 190, 265, if name < s.people.len() { s.people[name].name.clone() } else { "Telegram voice" }, INK, -16)
+    let elapsed = if s.voice.started == 0 { "" } else { "   ${(clock() - s.voice.started) / 1000}s" }
+    label(22, 216, 265, "${s.voice.phase}$elapsed   ${s.voice.emoji}", PINK, 15)
+    if s.voice.phase == "Incoming call" { btn(20, 248, 132, "Answer · mic", 0x21644b, 71) }
+    else if s.voice.started > 0 { btn(20, 248, 132, if s.voice.muted { "Unmute" } else { "Mute" }, LINE, 73) }
+    btn(161, 248, 126, if s.voice.accepted { "Hang up" } else { "Decline" }, RED, 72)
+}
+fn profile_panel(s: Model, x: i32, c: Chat) needs { Native } {
+    let i = user_index(s, s.profile)
+    let title = c.name.clone()
+    let photo = c.path.clone()
+    let about = c.kind.clone()
+    if s.profile > 0 && i < s.people.len() {
+        let p = s.people[i].clone()
+        title = p.name.clone()
+        photo = p.path.clone()
+        about = if !p.username.is_empty() { "@${p.username}" } else { p.status.clone() }
+    }
+    box(x + 76, 83, 90, 90, 0x542a39, 45, 0)
+    if photo.is_empty() { center(x, 108, 242, "◆", PINK, 29) }
+    else { let _ = paint(7, x + 76, 83, 90, 90, 0, 0, 0, photo) }
+    center(x + 10, 181, 222, title, INK, -19)
+    center(x + 10, 211, 222, about, PINK, 15)
+    let uid = if s.profile > 0 { s.profile } else { c.id }
+    center(x, 239, 242, "ID  $uid", SOFT, 13)
+    let _ = paint(10, x + 19, 289, 204, 100, INK, 15, 0, s.bio)
+    if s.profile != c.user && s.profile > 0 { btn(x + 20, 390, 202, "Message", LINE, 38) }
+    if s.callable && s.voice.phase.is_empty() { btn(x + 20, 440, 202, "Voice call", RED, 70) }
+    if s.naming {
+        label(x + 18, 490, 209, "Folder name · 1–12 characters", SOFT, 14)
+        edit(x + 18, 519, 206, 1, false)
+        btn(x + 18, 571, 206, "Create with this chat", RED, 37)
+    } else {
+        if s.profile == c.user { btn(x + 20, 491, 202, "Add chat to folder", LINE, 36) }
+        if s.profile > 0 && s.block_ready {
+            btn(x + 20, 543, 202, if s.blocked { "Unblock user" } else { "Block user" }, LINE, 41)
+        } else { btn(x + 20, 543, 202, "Close", LINE, 39) }
+    }
+}
+fn gallery_view(mut s: Model, r: i32, h: i32) needs { Native } {
+    let x = (r + 308) / 2 - 206
+    let y = if h < 710 { 86i32 } else { h / 2 - 224 }
+    box(x - 9, y - 6, 430, 390, PANEL, 16, 0)
+    tab(x, y + 6, 60, "GIFs", s.picker == "GIFs", 60)
+    tab(x + 65, y + 6, 78, "Recent", s.picker == "Stickers", 61)
+    tab(x + 148, y + 6, 92, "Favorites", s.picker == "Favorites", 62)
+    tab(x + 245, y + 6, 82, "Packs", s.picker.starts_with("Pack"), 66)
+    tab(x + 332, y + 6, 78, "Close", false, 63)
+    if s.gallery.is_empty() {
+        center(x, y + 135, 408, "No items loaded", INK, -16)
+        center(x, y + 170, 408, "Use + to attach a local GIF or sticker.", SOFT, 14)
+    }
+    for j in 0..6 {
+        let index = s.tile + j
+        if index >= s.gallery.len() { break }
+        ensure_file(mut s.gallery[index])
+        let p = s.gallery[index].clone()
+        let left = x + (j.to_i32() % 3) * 138
+        let top = y + 50 + (j.to_i32() / 3) * 137
+        box(left, top, 132, 130, LINE, 10, 200 + j.to_i32())
+        if paint(13, left + 6, top + 5, 120, 120, 0, p.clip, 200 + j.to_i32(), p.path) == 0 {
+            center(left, top + 45, 132, p.body, INK, 24)
+        }
+    }
+    tab(x, y + 336, 83, "Previous", false, 64)
+    center(x + 86, y + 332, 236, "Select an item, then Send", SOFT, 14)
+    tab(x + 327, y + 336, 83, "Next", false, 65)
+}
+
+fn emoji_panel(s: Model, right: i32, bottom: i32) needs { Native } {
+    let x = (right + 308) / 2 - 193
+    let y = bottom - 193
+    box(x, y, 386, 190, PANEL, 15, 0)
+    label(x + 14, y + 10, 178, "React to message", INK, -16)
+    if s.emoji_page > 0 { tab(x + 198, y + 6, 48, "‹", false, 326) }
+    if s.options.len() > s.emoji_page + 24 { tab(x + 251, y + 6, 48, "›", false, 327) }
+    tab(x + 304, y + 6, 70, "Close", false, 324)
+    if s.options.is_empty() { center(x, y + 87, 386, "Loading reactions…", SOFT, 15) }
+    for j in 0..24 {
+        let k = s.emoji_page + j
+        if k >= s.options.len() { break }
+        let left = x + 11 + (j.to_i32() % 8) * 46
+        let top = y + 47 + (j.to_i32() / 8) * 46
+        box(left, top, 42, 42, LINE, 10, 300 + j.to_i32())
+        center(left, top, 42, s.options[k], INK, 22)
+    }
+}
