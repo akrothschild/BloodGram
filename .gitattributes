@@ -1,0 +1,7 @@
+# Include Blood sources once GitHub Linguist recognizes the extension.
+*.blood text eol=lf linguist-detectable=true
+# Bundled upstream code
+native/json.hpp linguist-vendored
+native/ntgcalls.h linguist-vendored
+native/qrcodegen.c linguist-vendored
+native/qrcodegen.h linguist-vendored

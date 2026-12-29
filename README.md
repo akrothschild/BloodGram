@@ -1,5 +1,7 @@
 # BloodGram 0.3.0 for Windows x64
 
+[![Built with Blood](https://img.shields.io/badge/Built_with-Blood-cf1020)](https://blood-lang.org/) ![Windows x64](https://img.shields.io/badge/Windows-x64-2563eb) ![Electron free](https://img.shields.io/badge/Electron-free-238636)
+
 BloodGram is an experimental, unofficial client using the Telegram API. It is independent of Telegram.
 
 ## Windows prerelease
@@ -74,5 +76,6 @@ Restore checks hashes on downloaded archives and extracts dependencies inside th
 - [NTgCalls 3.0.7](https://github.com/pytgcalls/ntgcalls/releases/tag/v3.0.7) supplies the Windows x64 voice engine, loaded on demand. The call integration consumes TDLib call states and signaling data. The C API is pinned in native/ntgcalls.h.
 - [FFmpeg 9.1 essentials](https://www.gyan.dev/ffmpeg/builds/) handles media decoding, DirectShow recording and conversion. [rlottie](https://github.com/Samsung/rlottie) from the [rlottie-python 1.3.8](https://pypi.org/project/rlottie-python/1.3.8/) binary wheel renders TGS files without Python at runtime. [nlohmann/json 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0) is used for call and animation metadata. Restore verifies downloaded packages and stages license files in release-media.
 
+## About the code
 
-
+The [Blood client](client/) implements the interface and messaging logic. The [C++ bridge](native/bridge.cpp) connects it to Win32 and TDLib. PowerShell handles the build. GitHub’s language chart currently omits Blood files. Follow [Linguist #8427](https://github.com/github-linguist/linguist/pull/8427) for progress on recognition.
